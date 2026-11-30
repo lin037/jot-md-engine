@@ -1,5 +1,6 @@
 // Integration harness mounts the exported component; the Demo has no test hooks.
 import assert from 'node:assert/strict';
+import { runLinkScenarios } from './scenarios/editor-link-scenarios.mjs';
 import { runNavigationScenarios } from './scenarios/editor-navigation-scenarios.mjs';
 import { runKeyboardScenarios } from './scenarios/editor-keyboard-scenarios.mjs';
 import { runShortcutScenarios } from './scenarios/editor-shortcut-scenarios.mjs';
@@ -28,9 +29,10 @@ const themeOnly=Boolean(process.env.JOT_THEME_ONLY);
 const emptyOnly=Boolean(process.env.JOT_EMPTY_ONLY);
 const inlineTaskOnly=Boolean(process.env.JOT_INLINE_TASK_ONLY);
 const shortcutOnly=Boolean(process.env.JOT_SHORTCUT_ONLY);
-const specialOnly=inputVisualOnly||tableDeleteOnly||listEditOnly||themeOnly||emptyOnly||inlineTaskOnly||shortcutOnly;
+const linkOnly=Boolean(process.env.JOT_LINK_ONLY);
+const specialOnly=linkOnly||inputVisualOnly||tableDeleteOnly||listEditOnly||themeOnly||emptyOnly||inlineTaskOnly||shortcutOnly;
 const fullRun=!specialOnly&&!process.env.JOT_TREE_EDIT_ONLY&&!process.env.JOT_ACTIVATION_ONLY&&!process.env.JOT_KEYBOARD_ONLY&&!process.env.JOT_NAVIGATION_ONLY;
-const output=resolve(shortcutOnly?'dist/shortcut-browser-report':inputVisualOnly?'dist/input-visual-browser-report':tableDeleteOnly?'dist/table-delete-browser-report':listEditOnly?'dist/list-edit-browser-report':themeOnly?'dist/theme-browser-report':emptyOnly?'dist/empty-block-browser-report':inlineTaskOnly?'dist/inline-task-browser-report':process.env.JOT_TREE_EDIT_ONLY?'dist/tree-edit-browser-report':(process.env.JOT_KEYBOARD_ONLY||process.env.JOT_NAVIGATION_ONLY)?'dist/keyboard-browser-report':'dist/interaction-browser-report'); mkdirSync(output,{recursive:true});
+const output=resolve(linkOnly?'dist/link-browser-report':shortcutOnly?'dist/shortcut-browser-report':inputVisualOnly?'dist/input-visual-browser-report':tableDeleteOnly?'dist/table-delete-browser-report':listEditOnly?'dist/list-edit-browser-report':themeOnly?'dist/theme-browser-report':emptyOnly?'dist/empty-block-browser-report':inlineTaskOnly?'dist/inline-task-browser-report':process.env.JOT_TREE_EDIT_ONLY?'dist/tree-edit-browser-report':(process.env.JOT_KEYBOARD_ONLY||process.env.JOT_NAVIGATION_ONLY)?'dist/keyboard-browser-report':'dist/interaction-browser-report'); mkdirSync(output,{recursive:true});
 let server,chrome,c,imageServer;
 const results=[];
 try {
@@ -55,8 +57,8 @@ try {
   const {MarkdownEditor,createHeadingFoldPlugin}=await import('/@fs${process.cwd()}/packages/editor/src/index.ts');
   const root=document.createElement('div');root.id='integration';root.style.cssText='height:700px;width:900px;margin:10px';document.body.replaceChildren(root);
   window.worker=new Worker('/src/worker.ts',{type:'module'});
-  window.errors=[];
-  window.editor=new MarkdownEditor({root,mode:'live-preview',locale:'zh-CN',plugins:[createHeadingFoldPlugin({enabled:false})],session:{endpoint:worker,documentId:'integration',generation:1,source:'ready',syntaxProfile:{id:'default',version:1,enabledExtensions:[]}},onError:e=>errors.push(String(e))});
+  window.errors=[];window.openedLinks=[];
+  window.editor=new MarkdownEditor({root,mode:'live-preview',livePreview:{onOpenLink:url=>openedLinks.push(url)},locale:'zh-CN',plugins:[createHeadingFoldPlugin({enabled:false})],session:{endpoint:worker,documentId:'integration',generation:1,source:'ready',syntaxProfile:{id:'default',version:1,enabledExtensions:[]}},onError:e=>errors.push(String(e))});
   await editor.open();window.view=editor.input.view;
  })()`);
  if (!specialOnly && !process.env.JOT_TREE_EDIT_ONLY && !process.env.JOT_KEYBOARD_ONLY && !process.env.JOT_NAVIGATION_ONLY) {
@@ -266,6 +268,7 @@ try {
  if (!specialOnly && !process.env.JOT_TREE_EDIT_ONLY && !process.env.JOT_ACTIVATION_ONLY) await runNavigationScenarios({c,load,settle,confirmed,key,screenshot,results});
  if (emptyOnly || (!specialOnly && !process.env.JOT_TREE_EDIT_ONLY && !process.env.JOT_ACTIVATION_ONLY)) await runEmptyBlockScenarios({c,load,settle,confirmed,results,screenshot});
  if (!specialOnly && (process.env.JOT_TREE_EDIT_ONLY || fullRun)) await runTreeEditScenarios({c,load,settle,confirmed,key,screenshot,results});
+ if (linkOnly || fullRun) await runLinkScenarios({c,load,confirmed,results});
  if (inputVisualOnly || fullRun) await runImeShellScenarios({c,load,settle,confirmed,key,screenshot,results});
  if (tableDeleteOnly || fullRun) await runTableDeleteScenarios({c,load,settle,confirmed,key,screenshot,results});
  if (listEditOnly || fullRun) await runListKeyboardScenarios({c,load,settle,confirmed,key,screenshot,results});

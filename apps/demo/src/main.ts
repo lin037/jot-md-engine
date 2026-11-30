@@ -59,7 +59,7 @@ const editor = new MarkdownEditor({
   openShortcutSettings: () => shortcutsButton.click(),
   plugins: [
     createMermaidPlugin({
-      enabled: true, load: loadMermaid, theme: "base",
+      enabled: true, load: loadMermaid, flowchartLayout: "elk", theme: "base",
       themeVariables(host) {
         const style = getComputedStyle(host);
         const color = (name: string) => style.getPropertyValue(name).trim();

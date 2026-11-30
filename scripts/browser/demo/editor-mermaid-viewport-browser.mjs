@@ -17,6 +17,69 @@ const evidence = [], errors = [];
 const fence = '```';
 const graph = `flowchart LR\n  SA[系统管理员 全平台] -->|创建和管理| P[项目]\n  P --> A[项目授权]\n  P --> B[用户组]\n  A --> C[接口调用]\n  B --> C`;
 const source = `# 系统管理\n\n下方关系图使用独立渲染。\n\n${fence}mermaid\n${graph}\n${fence}\n\n## 后续内容\n\n滚动和编辑都应保持源码一致。`;
+const routing = `flowchart TD
+  Entry["用户输入<br/>文本、图片或附件"] --> Api["应用入口<br/>接收上下文"]
+  Api --> Route{"识别与业务分流<br/>意图、模式和实验规则<br/>读取当前请求配置"}
+  Route -->|常规路径| Direct["交互服务<br/>问答、搜索和多模态"]
+  Route -->|工作流路径| Agent["任务服务<br/>既有任务和新流程"]
+  Route -->|独立路径| Skill["保留原有垂类能力"]
+  Direct --> Prepare["装配模型输入<br/>历史、图片与工具描述"]
+  Agent --> Prepare
+  Prepare --> Model["调用模型<br/>模型服务"]
+  Model --> Output{"本轮模型输出"}
+  Output -->|继续执行| Tools["检索、沙箱、连接器<br/>按需加载工具"]
+  Tools -->|结果回填| Prepare
+  Output -->|完成回答| Reply["回包转换与交付<br/>正文、引用或文件"]
+  Skill --> Reply
+  Reply --> Done["终端渲染、保存会话"]
+`;
+const dense = `flowchart TB
+  S[开始] --> A0 & A1 & A2 & A3
+  A0 --> B1 & B2
+  A1 --> B2 & B3
+  A2 --> B3 & B0
+  A3 --> B0 & B1
+  B0 --> C1 & C3
+  B1 --> C0 & C1
+  B2 --> C2 & C3
+  B3 --> C0 & C2
+  C0 --> D0 & D1
+  C1 --> D0 & D2
+  C2 --> D1 & D3
+  C3 --> D2 & D3
+  D0 & D1 & D2 & D3 --> E[结束]
+  D1 -->|重试| A2
+  D3 -->|补充| B1
+`;
+
+// Sample rendered routes to count transverse crossings, excluding shared endpoints.
+function layoutMetrics(svg) {
+  const edges = [...svg.querySelectorAll('path.flowchart-link')];
+  const toDiagram = svg.getCTM().inverse();
+  const segments = edges.map(path => {
+    const length = path.getTotalLength();
+    const transform = toDiagram.multiply(path.getCTM());
+    const points = Array.from({ length: 49 }, (_, i) =>
+      path.getPointAtLength(length * (.018 + .964 * i / 48)).matrixTransform(transform));
+    return points.slice(1).map((point, i) => [points[i], point]);
+  });
+  const side = (a, b, p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  let crossings = 0;
+  for (let i = 0; i < segments.length; i++) {
+    for (let j = i + 1; j < segments.length; j++) {
+      for (const [a, b] of segments[i]) for (const [c, d] of segments[j]) {
+        if (side(a, b, c) * side(a, b, d) < -1e-7 && side(c, d, a) * side(c, d, b) < -1e-7) crossings++;
+      }
+    }
+  }
+  return {
+    width: Math.round(svg.viewBox.baseVal.width), height: Math.round(svg.viewBox.baseVal.height),
+    nodes: svg.querySelectorAll('g.node').length, edges: edges.length, crossings,
+    cubicEdges: edges.filter(path => /[CS]/u.test(path.getAttribute('d'))).length,
+    labels: [...svg.querySelectorAll('g.node .label, g.edgeLabel .label')].map(label => label.textContent).filter(Boolean).sort(),
+  };
+}
+
 try {
   server = spawn(resolve('node_modules/.bin/vite'), [...(production ? ['preview'] : []), '--config', 'apps/demo/vite.config.mjs', '--port', String(port), '--strictPort'], { stdio: 'ignore' });
   await waitForHttp(`http://127.0.0.1:${port}/`, 15_000);
@@ -193,6 +256,77 @@ try {
   assert.equal(longAfter.actual, longAfter.expected, 'editing does not duplicate the visible source');
   assert(longAfter.scrollLeft > 100, 'the code viewport preserves the user-selected horizontal offset');
   evidence.push({ case: 'long-diagram-source-scroll-and-edit', at, beforeWidth: longBefore.scrollWidth, afterScroll: longAfter.scrollLeft, visual: longVisual });
+  const chain = Array.from({ length: 14 }, (_, i) => `N${i}["服务 ${i} · 数据处理"]`).join(" --> ");
+  const openDiagram = async (graph) => {
+    const markdown = `# 流程图\n\n${fence}mermaid\n${graph.trim()}\n${fence}\n\n## 后续内容`;
+    const previousId = await client.evaluate("document.querySelector('.jot-mermaid svg')?.id ?? ''");
+    await client.evaluate(`(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({changes:{from:0,to:v.state.doc.length,insert:${JSON.stringify(markdown)}},selection:{anchor:0}})})()`);
+    await waitForEvaluation(client, `(()=>{const svg=document.querySelector('.jot-mermaid svg');return !!svg && svg.id!==${JSON.stringify(previousId)}})()`, 30_000);
+    return markdown;
+  };
+  await client.evaluate(`(()=>{const locale=document.querySelector('#editor-locale');locale.value='zh-CN';locale.dispatchEvent(new Event('change'))})()`);
+  const chart = ".jot-mermaid";
+  const toggle = ".jot-mermaid__toggle";
+  const geometry = () => client.evaluate(`(()=>{
+    const svg=document.querySelector('${chart} svg'), viewport=svg.parentElement, page=document.scrollingElement;
+    const rect=svg.getBoundingClientRect();
+    return { id:svg.id, natural:svg.viewBox.baseVal.width, naturalHeight:svg.viewBox.baseVal.height,
+      rendered:rect.width, renderedHeight:rect.height, viewport:viewport.clientWidth, viewportHeight:viewport.clientHeight,
+      overflowX:viewport.scrollWidth-viewport.clientWidth, overflowY:viewport.scrollHeight-viewport.clientHeight,
+      pageOverflow:page.scrollWidth-page.clientWidth, scrollLeft:viewport.scrollLeft, scrollTop:viewport.scrollTop };
+  })()`);
+  const wideSource = await openDiagram(`flowchart LR\n${chain}`);
+  const overviewWide = await geometry();
+  evidence.push({ case: 'wide-overview', ...overviewWide });
+  assert(overviewWide.natural > overviewWide.viewport + 100 && overviewWide.rendered <= overviewWide.viewport + 1 &&
+    overviewWide.overflowX <= 1 && overviewWide.pageOverflow <= 1, `the wide overview fits as a whole: ${JSON.stringify(overviewWide)}`);
+  await waitForEvaluation(client, `document.querySelector('${toggle}')?.hidden===false`, 5_000);
+  assert.equal(await client.evaluate(`document.querySelector('${toggle}').textContent`), '查看原尺寸');
+  const click = async (selector) => {
+    const point = await client.evaluate(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await client.command('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...point });
+  };
+  await click(toggle);
+  const detail = await geometry();
+  assert.equal(detail.id, overviewWide.id, 'detail uses the same rendered SVG and leaves the code block in preview');
+  assert(detail.rendered >= detail.natural - 1 && detail.overflowX > 100 && detail.pageOverflow <= 1,
+    `detail keeps natural label scale and scrolls locally: ${JSON.stringify(detail)}`);
+  const offset = await client.evaluate(`(()=>{const viewport=document.querySelector('.jot-mermaid__viewport');viewport.scrollLeft=250;return viewport.scrollLeft})()`);
+  assert(offset > 100, 'offscreen nodes are reachable within the diagram');
+  await click(toggle);
+  assert.deepEqual(await geometry(), overviewWide, 'overview restores the fit and scroll position');
+  assert.equal(await client.evaluate("document.querySelector('.cm-content').cmTile.root.view.state.doc.toString()"), wideSource);
+
+  for (const [name, graph, nodes, edges] of [['routing', routing, 12, 14], ['dense', dense, 18, 34]]) {
+    await openDiagram(`---\nconfig:\n  layout: dagre\n  flowchart:\n    nodeSpacing: 50\n    rankSpacing: 50\n    padding: 15\n    wrappingWidth: 200\n---\n${graph}`);
+    const measure = () => client.evaluate(`(${layoutMetrics})(document.querySelector('${chart} svg'))`);
+    const before = await measure();
+    await openDiagram(graph);
+    const after = await measure();
+    const overview = await geometry();
+    evidence.push({ case: name, before, after, overview });
+    assert.deepEqual([before.nodes, before.edges, after.nodes, after.edges], [nodes, edges, nodes, edges]);
+    assert.deepEqual(after.labels, before.labels, 'the layout preserves every node and edge label');
+    assert(before.cubicEdges > 0 && after.cubicEdges === 0, 'the default flowchart uses ELK routes and an explicit Dagre layout still works');
+    assert(after.height < before.height && after.crossings <= before.crossings, `shorter routes without extra crossings: ${JSON.stringify({ before, after })}`);
+    if (name === 'dense') assert(after.crossings <= before.crossings * .8, 'dense graph reduces transverse crossings');
+    assert(overview.naturalHeight > 800 && overview.renderedHeight <= Math.min(850 * .48, 440) + 1 &&
+      overview.overflowY <= 1, 'the tall graph fits into a bounded overview');
+    const shot = await client.command('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(resolve(output, `${name}-overview.png`), Buffer.from(shot.data, 'base64'));
+    await click(toggle);
+    const tallDetail = await geometry();
+    assert.equal(tallDetail.id, overview.id);
+    assert(tallDetail.viewportHeight <= Math.min(850 * .65, 640) + 1 && tallDetail.overflowY > 100);
+    await client.evaluate("document.querySelector('.jot-mermaid__viewport').focus()");
+    for (const type of ['keyDown', 'keyUp']) {
+      await client.command('Input.dispatchKeyEvent', { type, key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 });
+    }
+    await waitForEvaluation(client, "document.querySelector('.jot-mermaid__viewport').scrollTop > 100", 5_000);
+  }
+  await openDiagram('sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Reply');
+  assert.equal(await client.evaluate("document.querySelectorAll('.jot-mermaid .messageText').length"), 2);
+  assert.equal(await client.evaluate(`document.querySelector('${toggle}').hidden`), true, 'a small sequence diagram does not need a size toggle');
   assert.deepEqual(errors, []);
   writeFileSync(resolve(output, 'report.json'), JSON.stringify({ passed: true, baseline, evidence, errors }, null, 2));
   console.log(`Mermaid viewport browser checks passed: ${output}`);

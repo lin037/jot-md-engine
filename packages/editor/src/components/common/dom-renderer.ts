@@ -93,6 +93,7 @@ export function stringsAttribute(node: RenderNode, name: string): readonly strin
 
 export function sanitizeUrl(value: string, image = false): string | undefined {
   const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
   if (trimmed.startsWith("#") || trimmed.startsWith("/") || trimmed.startsWith("./") ||
       trimmed.startsWith("../")) {
     return trimmed;
@@ -114,12 +115,14 @@ export function linkNavigationAttributes(href: string): Readonly<Record<string, 
   return { href, target: "_blank", rel: "noopener noreferrer" };
 }
 
-export function activateRenderedLink(anchor: HTMLAnchorElement, event: MouseEvent, onLink?: DomRenderContext["onLink"]): void {
-  const url = sanitizeUrl(anchor.getAttribute("href") ?? "");
-  if (event.defaultPrevented || url === undefined) return;
-  event.preventDefault();
-  if (onLink !== undefined) onLink(url, event);
-  else anchor.ownerDocument.defaultView?.open(anchor.href, "_blank", "noopener,noreferrer");
+export function linkModifier(event: MouseEvent | KeyboardEvent, document: Document): boolean {
+  const mac = /Mac|iPhone|iPad/u.test(document.defaultView?.navigator.platform ?? "");
+  return !event.altKey && !event.shiftKey &&
+    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+}
+
+export function openLinkInBrowser(url: string, document: Document): void {
+  document.defaultView?.open(new URL(url, document.baseURI).href, "_blank", "noopener,noreferrer");
 }
 
 /** 不使用 innerHTML 的安全协议 RenderNode 翻译器。 */

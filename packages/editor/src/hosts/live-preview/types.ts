@@ -134,6 +134,8 @@ export interface LivePreviewOptions {
   readonly maxDetailedBlocks?: number;
   readonly renderMath?: DomRenderContext["renderMath"];
   readonly onLink?: DomRenderContext["onLink"];
+  /** Host navigation for both pointer and keyboard activation. */
+  readonly onOpenLink?: (url: string) => void;
   readonly resolveImageSrc?: (destination: string) => string | undefined;
   readonly resolveImageMetadata?: ImageMetadataResolver;
   readonly pretext?: PreTextOptions;

@@ -131,10 +131,18 @@ export const EDITOR_SURFACE_CSS = `
 .jot-plugin-block{box-sizing:border-box;min-width:0;max-width:100%;overflow:auto;text-align:center}
 .jot-plugin-block__status{font-size:.85em;opacity:.72;text-align:start}
 .jot-plugin-block__source{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
-.jot-mermaid svg{display:block;max-width:100%;height:auto;margin-inline:auto}
+.jot-mermaid{--jot-mermaid-preview-height:min(48vh,440px)}
+.jot-mermaid__viewport>svg{display:block;margin-inline:auto;height:auto;width:min(100%,var(--jot-mermaid-width,100%),var(--jot-mermaid-preview-width,100%))}
+.jot-mermaid[data-jot-mermaid-detail] .jot-mermaid__viewport{max-height:min(65vh,640px);overflow:auto;overscroll-behavior-x:contain}
+.jot-mermaid[data-jot-mermaid-detail] .jot-mermaid__viewport>svg{width:var(--jot-mermaid-width);max-width:none}
+.jot-mermaid__toggle{margin-inline:auto 0;margin-block:0 .25em;padding:.15em .45em;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:.25em;background:transparent;color:inherit;font:inherit;font-size:.8em;cursor:pointer}
+.jot-mermaid__toggle:not([hidden]){display:block}
+.jot-mermaid__toggle:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
 .jot-list-item:has(.jot-task-checkbox)::before{content:""}
 .cm-line.jot-live-preview-task-item::before{content:""}
 .jot-live-preview-strikethrough,.jot-live-preview-source-strikethrough{text-decoration:line-through}
+[data-jot-kind="link"]:has(+ [data-jot-table-link-source]){display:none}
+[data-jot-table-link-source]{overflow-wrap:anywhere}
 .jot-link{color:var(--jot-link-color,LinkText);text-underline-offset:.12em}
 .jot-live-preview-strong,.jot-live-preview-source-strong{font-weight:700}
 .jot-live-preview-emphasis,.jot-live-preview-source-emphasis{font-style:italic}

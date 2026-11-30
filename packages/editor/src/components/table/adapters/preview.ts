@@ -30,6 +30,7 @@ import {
 } from "./dom.js";
 import {
   domRangeForSourceOffset,
+  readDomSourceRange,
   sourceOffsetAtPoint,
 } from "../../common/dom-position.js";
 import {
@@ -440,7 +441,8 @@ export class TableGrid implements TablePreviewComponent {
 
   #cellPointerDown(event: MouseEvent): void {
     if (event.button !== 0) return;
-    if ((event.target as Element | null)?.closest?.("a[href]") != null) return;
+    if (this.#runtime.options.renderTableLinkSource === undefined &&
+        (event.target as Element | null)?.closest?.("a[href]") != null) return;
     const target = event.target instanceof Element
       ? event.target.closest<HTMLElement>(".jot-table-cell[data-jot-column-index]")
       : null;
@@ -790,6 +792,30 @@ export class TableGrid implements TablePreviewComponent {
     return cell;
   }
 
+  #renderLinkSource(cell: HTMLElement, offset: number | undefined): void {
+    if (this.#runtime.options.renderTableLinkSource?.() !== true) return;
+    const previous = cell.querySelector<HTMLElement>("[data-jot-table-link-source]");
+    const links = offset === undefined ? [] : cell.querySelectorAll<HTMLElement>('[data-jot-kind="link"]');
+    for (const link of links) {
+      const range = readDomSourceRange(link);
+      if (range === undefined || offset === undefined || offset < range.from || offset >= range.to) continue;
+      const current = this.#runtime.options.session.adapter.text.text.slice(range.from, range.to);
+      if (previous?.previousElementSibling === link &&
+          previous.textContent === current && previous.dataset["jotSourceFrom"] === String(range.from)) return;
+      previous?.remove();
+      const source = cell.ownerDocument.createElement("span");
+      source.dataset["jotTableLinkSource"] = "";
+      source.dataset["jotSourceFrom"] = String(range.from);
+      source.dataset["jotSourceTo"] = String(range.to);
+      source.textContent = current;
+      link.after(source);
+      cell.toggleAttribute("data-jot-table-link-expanded", true);
+      return;
+    }
+    previous?.remove();
+    cell.removeAttribute("data-jot-table-link-expanded");
+  }
+
   #applySelection(cell: HTMLElement, node: RenderNode | undefined): void {
     if (node === undefined || node.kind !== "table-cell") {
       setElementClass(cell, "jot-live-preview-table-cell--active", false);
@@ -813,6 +839,9 @@ export class TableGrid implements TablePreviewComponent {
     const selected = selection !== undefined &&
       selection.anchor !== selection.head &&
       rangesIntersect(from, to, selectionFrom, selectionTo);
+    if (active || cell.hasAttribute("data-jot-table-link-expanded")) {
+      this.#renderLinkSource(cell, active ? Number(selection!.head) : undefined);
+    }
     setElementClass(cell, "jot-live-preview-table-cell--active", active);
     setElementClass(cell, "jot-live-preview-table-cell--selected", selected);
     setElementAttribute(cell, "aria-selected", active || selected ? "true" : "false");

@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   root,
   base: "./",
+  optimizeDeps: { include: ["mermaid", "@mermaid-js/layout-elk"] },
   worker: {
     format: "es",
   },

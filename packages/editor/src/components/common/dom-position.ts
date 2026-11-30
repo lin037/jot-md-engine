@@ -34,7 +34,8 @@ export function domRangeForSourceOffset(root: HTMLElement, offset: number): Rang
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let current: Node | null;
   while ((current = walker.nextNode()) !== null) {
-    if (current.nodeType !== Node.TEXT_NODE) continue;
+    if (current.nodeType !== Node.TEXT_NODE ||
+        current.parentElement?.closest('[data-jot-kind="link"]:has(+ [data-jot-table-link-source])')) continue;
     const anchor = closestSourceAnchor(current.parentElement, root);
     if (anchor === undefined || !hasSameTextShape(anchor)) continue;
     const local = textOffsetInAnchor(anchor.element, current, 0);

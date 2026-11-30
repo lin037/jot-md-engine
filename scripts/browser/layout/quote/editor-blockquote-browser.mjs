@@ -167,17 +167,15 @@ try {
     assert(Math.abs(baseline.top-wrapped.top)<=1,`a leading ${label} marker must not create an empty row: ${JSON.stringify({baseline,wrapped})}`);
     assert.equal(wrapped.innerText,'x'.repeat(500),`a leading ${label} marker must not add visual text or line breaks`);
     const textStart=long.indexOf('x'.repeat(10));
-    const clickInsideText=async()=>{
+    const clickInsideText=async(modifiers=0)=>{
       const point=await c.evaluate(`(()=>{const r=view.coordsAtPos(${textStart+3});return{x:r.left+1,y:(r.top+r.bottom)/2}})()`);
-      for(const type of ['mousePressed','mouseReleased']) await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+      for(const type of ['mousePressed','mouseReleased']) await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,modifiers,...point});
     };
     if(label==='link'){
-      // A rendered link opens on click. Moving to its opening bracket reveals the editable label.
-      await clickInsideText();
+      // Opening the link preserves the selection; an ordinary click edits it.
+      await clickInsideText(modifier);
       assert.deepEqual(await c.evaluate('quoteLinks'),['https://example.com']);
       assert.equal(await c.evaluate('view.state.selection.main.head'),0,'opening the link keeps the source selection');
-      await c.evaluate(`editor.input.setSelection(${textStart-1});editor.focus()`);
-      await wait(`view.contentDOM.querySelector('.jot-live-preview-source-link')?.textContent.includes('xxxx')`);
     }
     await clickInsideText();
     await wait(`view.state.selection.main.head===${textStart+3}`);
