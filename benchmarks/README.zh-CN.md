@@ -39,6 +39,12 @@ pnpm run benchmark --no-build --bytes 65536 --samples 1 --output dist/benchmark-
 | **文首大段插入** | 在已完成解析的 1 MiB 文档开头再插入一份 1 MiB 文本，并模拟插入后立即执行 `input.settled()` 与 `confirmedValue` 落盘校验。 |
 | **拖放** | 通过 CDP 发送完整浏览器拖放事件序列。 |
 
+## 首开与文档切换
+
+用 `pnpm run benchmark --scenario first-edit --samples 5` 测首开。用 `switch-document` 测从已打开文档切到需要新建编辑器和 Worker 的文档，用 `switch-back` 测切回宿主保留的编辑器实例。测试从已加载的基准页开始。前两类每次新建 Worker，浏览器可复用静态资源缓存。切回测试在计时前准备好两个编辑器。
+
+每个样本记录 `visibleMs`（正文可见）、`openReadyMs`（Worker 确认打开）、`firstInputMs`（首次输入被编辑器接收）、`inputVisibleMs`（输入结果可见）、`saveReadyMs`（首笔编辑可保存）和 `savedMs`（浏览器文件写入完成）。`firstAttemptMs` 记录可见编辑器获得焦点并准备发送首个按键的时间。若首个按键丢失，报告记为 `firstAttemptDropped: 1`，等待打开后重试以保留保存耗时。测试还对比 Worker 快照与文件读回结果，并检查光标位置。
+
 ## 指标定义与有效性校验
 
 - `visibleMs`（**画面首次可见**）：从操作触发到页面连续两帧呈现目标内容的时间（记录首帧时刻）。

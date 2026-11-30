@@ -19,7 +19,8 @@ const { values } = parseArgs({
     "no-build": { type: "boolean" },
   },
 });
-const scenarios = ["open", "typing", "replace", "scroll", "paste-paragraph", "find-next", "undo", "redo", "insert", "paste", "drop", "cursor-insert"];
+const lifecycleScenarios = ["first-edit", "switch-document", "switch-back"];
+const scenarios = ["open", ...lifecycleScenarios, "typing", "replace", "scroll", "paste-paragraph", "find-next", "undo", "redo", "insert", "paste", "drop", "cursor-insert"];
 const stressScenarios = ["replace-all-fences", "replace-all-text", "replace-all-dense"];
 const supported = [...scenarios, ...stressScenarios];
 if (values.scenario !== undefined) assert(supported.includes(values.scenario), `--scenario must be one of ${supported.join(", ")}`);
@@ -86,7 +87,13 @@ try {
     for (let i = 0; i <= samples; i++) {
       await client.evaluate(`benchmark.prepare(${JSON.stringify(name)}, fixture)`);
       const start = performance.now();
-      if (name === "insert" || name === "typing" || name === "replace") {
+      let lifecycleTiming;
+      if (lifecycleScenarios.includes(name)) {
+        await client.command("Input.insertText", { text: "首" });
+        const retried = await client.evaluate("benchmark.retryFirstInput()");
+        if (retried) await client.command("Input.insertText", { text: "首" });
+        lifecycleTiming = await client.evaluate(`benchmark.finishLifecycle(${retried})`);
+      } else if (name === "insert" || name === "typing" || name === "replace") {
         await client.command("Input.insertText", { text: name === "insert" ? source : "字" });
       } else if (name === "scroll") {
         await client.command("Input.dispatchMouseEvent", { type: "mouseWheel", x: 440, y: 300, deltaX: 0, deltaY: 4800 });
@@ -104,8 +111,8 @@ try {
           await client.command("Input.dispatchDragEvent", { type, x: 20, y: 21, data });
         }
       }
-      const commandMs = name === "open" ? undefined : performance.now() - start;
-      const timing = await client.evaluate("benchmark.finish()");
+      const commandMs = name === "open" || lifecycleTiming ? undefined : performance.now() - start;
+      const timing = lifecycleTiming ?? await client.evaluate("benchmark.finish()");
       for (const ms of [timing.visibleMs, timing.confirmedMs, timing.parsedMs, timing.afterConfirmMs, commandMs].filter(value => value !== undefined)) {
         assert(Number.isFinite(ms) && ms >= 0, `${name} returned an invalid duration`);
       }

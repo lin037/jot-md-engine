@@ -39,6 +39,12 @@ Run the optional 1 MiB replace-all stress cases with `--scenario replace-all-fen
 | **Prepend (cursor insert)** | Prepends a second ~1 MiB payload at the start of an already-parsed ~1 MiB document and simulates an immediate `input.settled()` + `confirmedValue` save round-trip. |
 | **Drag & drop** | Dispatches a browser drag-and-drop sequence via CDP with the full payload. |
 
+## Document lifecycle
+
+Run one scenario with `pnpm run benchmark --scenario first-edit --samples 5`. Use `switch-document` for switching from an open document to a new editor and Worker, and `switch-back` for returning to an editor instance retained by the host. These scenarios measure component lifecycle inside a loaded benchmark page. The first two create a fresh Worker and can reuse browser asset caches. The retained case prepares both views before starting the timer.
+
+Each sample measures `visibleMs` (document visible), `openReadyMs` (Worker open acknowledged), `firstInputMs` (local input accepted), `inputVisibleMs` (edited text visible), `saveReadyMs` (exact edit confirmed), and `savedMs` (browser file write complete). `firstAttemptMs` is the time the visible view is focused and the runner is ready to send its first keystroke. A discarded attempt is recorded as `firstAttemptDropped: 1` and retried after open so the report still contains save timings. The test compares the file readback with the Worker snapshot and checks the caret position.
+
 ## Metrics & Validation
 
 - `visibleMs` (**Time to Visible Frame**): Elapsed time until target content renders across two consecutive animation frames (measured from the first observed frame).
