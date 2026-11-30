@@ -93,6 +93,7 @@ pub enum NodeKind {
     },
     SoftBreak,
     HardBreak,
+    InlineBreak,
     Emphasis,
     Strong,
     Strikethrough,
@@ -114,7 +115,16 @@ pub enum NodeKind {
         destination: String,
         title: Option<String>,
         alt: String,
+        presentation: Option<Box<ImagePresentation>>,
     },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImagePresentation {
+    pub width: Option<String>,
+    pub height: Option<String>,
+    pub max_width: Option<String>,
+    pub classes: Vec<String>,
 }
 
 impl NodeKind {
@@ -136,6 +146,7 @@ impl NodeKind {
             Self::EscapedText { .. } => "escaped-text",
             Self::SoftBreak => "soft-break",
             Self::HardBreak => "hard-break",
+            Self::InlineBreak => "inline-break",
             Self::Emphasis => "emphasis",
             Self::Strong => "strong",
             Self::Strikethrough => "strikethrough",

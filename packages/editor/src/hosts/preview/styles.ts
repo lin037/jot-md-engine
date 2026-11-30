@@ -141,8 +141,8 @@ export const EDITOR_SURFACE_CSS = `
 .jot-list-item:has(.jot-task-checkbox)::before{content:""}
 .cm-line.jot-live-preview-task-item::before{content:""}
 .jot-live-preview-strikethrough,.jot-live-preview-source-strikethrough{text-decoration:line-through}
-[data-jot-kind="link"]:has(+ [data-jot-table-link-source]){display:none}
-[data-jot-table-link-source]{overflow-wrap:anywhere}
+[data-jot-kind]:has(+ [data-jot-table-inline-source]){display:none}
+[data-jot-table-inline-source]{overflow-wrap:anywhere}
 .jot-link{color:var(--jot-link-color,LinkText);text-underline-offset:.12em}
 .jot-live-preview-strong,.jot-live-preview-source-strong{font-weight:700}
 .jot-live-preview-emphasis,.jot-live-preview-source-emphasis{font-style:italic}

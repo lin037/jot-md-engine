@@ -4,6 +4,8 @@ use crate::syntax::MathDelimiter;
 
 #[derive(Clone, Debug)]
 pub(super) enum AtomKind {
+    HtmlBreak,
+    HtmlImage(Box<super::html::HtmlImage>),
     Escape {
         content: Range<usize>,
     },
@@ -29,7 +31,12 @@ pub(super) struct Atom {
     pub(super) kind: AtomKind,
 }
 
-pub(super) fn scan(source: &str, range: Range<usize>, table_cell: bool) -> Vec<Atom> {
+pub(super) fn scan(
+    source: &str,
+    range: Range<usize>,
+    table_cell: bool,
+    html_inline: bool,
+) -> Vec<Atom> {
     let mut atoms = Vec::new();
     // Memoize the actual label scanner's nested matches. Repeatedly searching
     // the suffix for every unmatched `[` makes one long line quadratic.
@@ -50,7 +57,16 @@ pub(super) fn scan(source: &str, range: Range<usize>, table_cell: bool) -> Vec<A
                     has_closing_bracket && has_closing_parenthesis,
                 )
             })
-            .or_else(|| autolink_at(source, cursor, range.end));
+            .or_else(|| autolink_at(source, cursor, range.end))
+            .or_else(|| {
+                if !html_inline
+                    || source.as_bytes()[cursor] != b'<'
+                    || escaped(source.as_bytes(), cursor)
+                {
+                    return None;
+                }
+                super::html::at(source, cursor, range.end, table_cell)
+            });
         if let Some(atom) = atom {
             cursor = atom.bytes.end;
             atoms.push(atom);
@@ -442,7 +458,7 @@ mod tests {
     #[test]
     fn trims_formula_inner_spacing_and_protects_code_first() {
         let source = "`$x$` $ y $ \\( z \\)";
-        let atoms = scan(source, 0..source.len(), false);
+        let atoms = scan(source, 0..source.len(), false, false);
         assert!(matches!(atoms[0].kind, AtomKind::Code { .. }));
         assert!(matches!(atoms[1].kind, AtomKind::Math { .. }));
         assert!(matches!(atoms[2].kind, AtomKind::Math { .. }));
@@ -488,7 +504,7 @@ mod tests {
             "[".repeat(100_000) + "`]x()",
             "[a](".repeat(250_000),
         ] {
-            assert!(scan(&source, 0..source.len(), false).is_empty());
+            assert!(scan(&source, 0..source.len(), false, false).is_empty());
         }
     }
 }

@@ -155,7 +155,7 @@ export class RenderNodeTranslator {
       }
       return;
     }
-    if (node.kind === "thematic-break" || node.kind === "hard-break" ||
+    if (node.kind === "thematic-break" || (node.kind === "hard-break" || node.kind === "inline-break") ||
         node.kind === "image") {
       return;
     }
@@ -293,6 +293,7 @@ export class RenderNodeTranslator {
         return span;
       }
       case "hard-break":
+      case "inline-break":
         return document.createElement("br");
       case "emphasis":
         return document.createElement("em");
@@ -416,18 +417,28 @@ export class RenderNodeTranslator {
       cachedImageMetadata(context.document, destination ?? "");
     // Reserve geometry before setting src. Reusing a mounted image must not
     // restart decode or erase dimensions recorded by its previous load.
-    applyImageMetadata(image, metadata);
+    applyImageGeometry(image, node, metadata);
+    // A sized SVG in WebKit can report its viewport-dependent naturalWidth.
+    // Its display width must never become the shared intrinsic resource width.
+    const sized = node.attributes.some(({ name }) =>
+      name === "imageWidth" || name === "imageHeight" || name === "imageMaxWidth");
     image.onload = () => {
       const previous = cachedImageMetadata(context.document, destination ?? "");
-      const intrinsic = rememberImageMetadata(image, destination ?? "");
-      applyImageMetadata(image, context.resolveImageMetadata?.(destination ?? "") ?? intrinsic);
-      if (intrinsic !== undefined && (previous?.width !== intrinsic.width || previous?.height !== intrinsic.height)) {
+      const intrinsic = rememberImageMetadata(image, destination ?? "", sized ? "aspect-ratio" : "dimensions");
+      applyImageGeometry(image, node, context.resolveImageMetadata?.(destination ?? "") ?? intrinsic);
+      if (intrinsic !== undefined && (previous?.width !== intrinsic.width ||
+          previous?.height !== intrinsic.height || previous?.aspectRatio !== intrinsic.aspectRatio)) {
         const EventType = context.document.defaultView?.Event;
         if (EventType !== undefined) image.dispatchEvent(new EventType("jot-image-metadata", { bubbles: true }));
       }
     };
     if (safe === undefined) image.removeAttribute("src");
     else if (image.getAttribute("src") !== safe) image.setAttribute("src", safe);
+    if (booleanAttribute(node, "htmlImage") === true) image.setAttribute("data-jot-html-image", "");
+    else image.removeAttribute("data-jot-html-image");
+    const classes = stringsAttribute(node, "imageClasses");
+    if (classes.length === 0) delete image.dataset["jotImageClass"];
+    else image.dataset["jotImageClass"] = classes.join(" ");
     image.alt = stringAttribute(node, "alt") ?? "";
     const title = stringAttribute(node, "title");
     if (title === undefined) image.removeAttribute("title");
@@ -467,7 +478,7 @@ export class RenderNodeTranslator {
     node: RenderNode,
     context: DomRenderContext,
   ): void {
-    if (node.kind === "thematic-break" || node.kind === "hard-break" || node.kind === "task-marker") return;
+    if (node.kind === "thematic-break" || (node.kind === "hard-break" || node.kind === "inline-break") || node.kind === "task-marker") return;
     if (node.kind === "image") return;
     if (node.kind === "inline-code" || node.kind === "inline-math" || node.kind === "escaped-text") {
       const contentRange = rangeAttribute(node, "contentRange") ?? node.sourceRange;
@@ -511,8 +522,18 @@ export class RenderNodeTranslator {
   }
 }
 
-function applyImageMetadata(
+/** Display dimensions belong to the syntax node, intrinsic dimensions to the resource. */
+export function imagePresentation(node: RenderNode, metadata: ImageMetadata | undefined) {
+  const aspectRatio = imageAspectRatioFromMetadata(metadata);
+  const height = stringAttribute(node, "imageHeight");
+  const width = stringAttribute(node, "imageWidth") ??
+    (height === undefined || aspectRatio === undefined ? undefined : `${Number.parseFloat(height) * aspectRatio}px`);
+  return { width, height, maxWidth: stringAttribute(node, "imageMaxWidth"), aspectRatio };
+}
+
+function applyImageGeometry(
   image: HTMLImageElement,
+  node: RenderNode,
   metadata: ImageMetadata | undefined,
 ): void {
   const dimensions = imageDimensionsFromMetadata(metadata);
@@ -524,13 +545,15 @@ function applyImageMetadata(
     image.removeAttribute("height");
   }
 
-  const aspectRatio = imageAspectRatioFromMetadata(metadata);
+  const { width, height, maxWidth, aspectRatio } = imagePresentation(node, metadata);
+  image.style.width = width ?? "";
+  image.style.maxWidth = maxWidth === undefined ? "" : `min(100%, ${maxWidth})`;
   if (aspectRatio === undefined) {
-    image.style.height = "var(--jot-image-fallback-height, 220px)";
+    image.style.height = height ?? "var(--jot-image-fallback-height, 220px)";
     image.style.removeProperty("aspect-ratio");
     delete image.dataset["jotImageAspectRatio"];
   } else {
-    image.style.height = "auto";
+    image.style.height = height ?? "auto";
     image.style.aspectRatio = String(aspectRatio);
     image.dataset["jotImageAspectRatio"] = String(aspectRatio);
   }
@@ -577,6 +600,7 @@ function isBlockKind(kind: string): boolean {
     "escaped-text",
     "soft-break",
     "hard-break",
+    "inline-break",
     "emphasis",
     "strong",
     "strikethrough",

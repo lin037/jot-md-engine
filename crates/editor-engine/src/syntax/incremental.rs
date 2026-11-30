@@ -1298,7 +1298,7 @@ fn reparse_inline_owner(
             {
                 return Ok(None);
             }
-            let parsed = inline::parse_table_cell(&source, new_range.from, &mut ids)?;
+            let parsed = inline::parse_table_cell(&source, new_range.from, profile, &mut ids)?;
             (parsed.roots, parsed.nodes)
         }
         _ => return Ok(None),

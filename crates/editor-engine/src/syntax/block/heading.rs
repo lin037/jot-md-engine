@@ -32,7 +32,7 @@ pub(super) fn parse(
         .ok_or(ParseError::DocumentTooLarge)?;
     let content = &line.text()[heading.content_bytes];
     let root_id = ids.allocate();
-    let parsed_inline = inline::parse(content, content_start, ids)?;
+    let parsed_inline = inline::parse(content, content_start, context._profile, ids)?;
     let root = SyntaxNode {
         id: root_id,
         kind: NodeKind::Heading {

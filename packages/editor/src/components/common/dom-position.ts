@@ -35,7 +35,7 @@ export function domRangeForSourceOffset(root: HTMLElement, offset: number): Rang
   let current: Node | null;
   while ((current = walker.nextNode()) !== null) {
     if (current.nodeType !== Node.TEXT_NODE ||
-        current.parentElement?.closest('[data-jot-kind="link"]:has(+ [data-jot-table-link-source])')) continue;
+        current.parentElement?.closest(':has(+ [data-jot-table-inline-source])')) continue;
     const anchor = closestSourceAnchor(current.parentElement, root);
     if (anchor === undefined || !hasSameTextShape(anchor)) continue;
     const local = textOffsetInAnchor(anchor.element, current, 0);
@@ -66,8 +66,9 @@ export function domRangeForSourceOffset(root: HTMLElement, offset: number): Rang
   // Formulae, images and escape sequences do not have a character-for-
   // character visual map. Preserve their source range and choose an edge.
   for (const element of root.querySelectorAll<HTMLElement>(
-    '[data-jot-kind="inline-math"], [data-jot-kind="image"], [data-jot-kind="escaped-text"]',
+    '[data-jot-kind="inline-math"], [data-jot-kind="image"], [data-jot-kind="escaped-text"], [data-jot-kind="inline-break"]',
   )) {
+    if (element.nextElementSibling?.hasAttribute("data-jot-table-inline-source")) continue;
     const anchor = readDomSourceRange(element);
     if (anchor === undefined) continue;
     const before = Math.abs(sourceOffset - anchor.from) <= Math.abs(sourceOffset - anchor.to);

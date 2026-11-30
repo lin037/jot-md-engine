@@ -25,7 +25,7 @@ pub(super) fn parse(
             end_utf16: line.end_utf16,
         })
         .collect();
-    let parsed_inline = inline::parse_lines(&inline_lines, ids)?;
+    let parsed_inline = inline::parse_lines(&inline_lines, context._profile, ids)?;
     let root = SyntaxNode {
         id: root_id,
         kind: NodeKind::Paragraph,

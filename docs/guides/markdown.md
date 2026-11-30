@@ -15,7 +15,13 @@ Jot implements a fast, predictable Markdown dialect designed for line-oriented i
 | Lists & tasks | Unordered (`-`, `*`, `+`), ordered (`1.`, `1)`), and task items (`- [ ]`, `- [x]`). Ordered items preserve source numbers. |
 | Math | Inline `$x+y$` or `\(x+y\)` on a single physical line. Block math via standalone `$$` / `$$`, `\[` / `\]`, or single-line `\[x+y\]`. |
 | Tables | GFM pipe tables. Header and delimiter row column counts must match; delimiter columns require one or more `-` (`:-`, `:-:`, `-:`). Escaped or code-wrapped pipes remain cell content. |
-| Raw HTML | Displayed safely as literal text rather than injected as raw DOM HTML. |
+| Raw HTML | Literal text by default. The optional [inline HTML extension](#inline-html-compatibility) recognizes line breaks and images. |
+
+## Inline HTML Compatibility
+
+Enable `{ id: "html-inline", version: "1.0.0" }` in `session.syntaxProfile.enabledExtensions`. The extension recognizes `<br>`, `<br >`, `<br/>` and `<br />` as visual line breaks, including within table cells. Tag names are case-insensitive. Single-line `<img>` supports `src`, `alt`, `title`, `width`, `height`, `class` and scalar `style` declarations. The supported size properties are `width` and `max-width` in pixels or percentages, and `height` in pixels or `auto`. The tag can be up to 16 KiB.
+
+Hosts can target a class such as `badge` with `.jot-image[data-jot-image-class~="badge"]`. Inside a pipe table, write `\|` or `&#124;` for a literal pipe in an attribute. Source mode and saved files retain the original tags.
 
 ## Key Design Differences
 

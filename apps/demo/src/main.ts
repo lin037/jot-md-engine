@@ -91,7 +91,10 @@ const editor = new MarkdownEditor({
     source: sample("article"),
     syntaxProfile: {
       id: "default", version: 1,
-      enabledExtensions: [{ id: "commonmark-fence-language", version: "1.0.0" }],
+      enabledExtensions: [
+        { id: "commonmark-fence-language", version: "1.0.0" },
+        { id: "html-inline", version: "1.0.0" },
+      ],
     },
   },
   input: { onInputTransaction: () => {

@@ -72,7 +72,7 @@ pub fn try_reparse_inline_in_place(
             {
                 return Ok(None);
             }
-            let parsed = inline::parse(&source, owner_range.from, &mut ids)?;
+            let parsed = inline::parse_table_cell(&source, owner_range.from, profile, &mut ids)?;
             (parsed.roots, parsed.nodes)
         }
         NodeKind::Paragraph | NodeKind::Heading { .. } | NodeKind::ListItem { .. } => {

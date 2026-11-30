@@ -11,7 +11,7 @@ import {
 } from "../../core/projection/projection-filter.js";
 import {
   booleanAttribute,
-  imageAspectRatioFromMetadata,
+  imagePresentation,
   imageDimensionsFromMetadata,
   numberAttribute,
   rangeAttribute,
@@ -696,9 +696,17 @@ function estimateImage(
   availableWidth: number,
 ): { height: number; aspectRatio: number } {
   const metadata = context.resolveImageMetadata?.(stringAttribute(node, "destination") ?? "");
-  const width = Math.min(availableWidth, imageDimensionsFromMetadata(metadata)?.width ?? availableWidth);
-  const aspectRatio = positive(imageAspectRatioFromMetadata(metadata), width / context.metrics.imageFallbackHeight);
-  return { height: Math.min(context.metrics.imageMaxHeight, width / aspectRatio), aspectRatio };
+  const presentation = imagePresentation(node, metadata);
+  const pixels = (value: string | undefined, fallback: number) => {
+    if (value === undefined) return fallback;
+    const amount = Number.parseFloat(value);
+    return value.endsWith("%") ? amount * availableWidth / 100 : amount;
+  };
+  const width = Math.min(availableWidth, pixels(presentation.maxWidth, availableWidth),
+    pixels(presentation.width, imageDimensionsFromMetadata(metadata)?.width ?? availableWidth));
+  const aspectRatio = positive(presentation.aspectRatio, width / context.metrics.imageFallbackHeight);
+  const height = pixels(presentation.height, width / aspectRatio);
+  return { height: Math.min(context.metrics.imageMaxHeight, height), aspectRatio };
 }
 
 function semanticText(
@@ -706,7 +714,7 @@ function semanticText(
   context: PreTextProjectionContext,
   limit = Number.POSITIVE_INFINITY,
 ): string {
-  if (node.kind === "soft-break" || node.kind === "hard-break") return "\n";
+  if (node.kind === "soft-break" || node.kind === "hard-break" || node.kind === "inline-break") return "\n";
   if (node.kind === "thematic-break" || node.kind === "blank-line") return "";
   if (node.kind === "task-marker") return booleanAttribute(node, "checked") === true ? "☑" : "☐";
   if (node.kind === "image") {

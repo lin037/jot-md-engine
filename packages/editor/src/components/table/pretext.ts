@@ -107,7 +107,7 @@ function tableRowSamples(
           const display = numberAttribute(cell, "displayColumns");
           const unbreakable = numberAttribute(cell, "maxUnbreakableColumns");
           return {
-            text: context.semanticText(cell, 2_048).trim(),
+            text: context.semanticText(cell, 2_048),
             ...(display === undefined ? {} : { displayColumns: display }),
             ...(unbreakable === undefined
               ? {}
