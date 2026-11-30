@@ -300,7 +300,7 @@ export class MarkdownEditor {
         this.events.acceptInput(event);
         onInputTransaction?.(event);
       },
-      readOnly: true,
+      readOnly: this.#readOnly,
       canHandleAction: action => this.#canHandleAction(action) ||
         (options.input?.canHandleAction?.(action) ?? options.input?.onCommandAction !== undefined),
       onCommandExecuted: event => {
@@ -311,7 +311,7 @@ export class MarkdownEditor {
       },
       onCommandAction: (action) => this.#commandAction(action) || options.input?.onCommandAction?.(action) === true,
       ...(this.#onError === undefined ? {} : { onError: this.#onError }),
-    });
+    }, () => this.#opened ? undefined : this.open());
     if (initialLayout !== undefined) {
       applyEditorTypography(this.input.view.contentDOM, initialLayout);
       applyEditorTypography(this.surfacePane, initialLayout);
@@ -484,7 +484,7 @@ export class MarkdownEditor {
   setReadOnly(readOnly: boolean): void {
     this.#assertLive();
     this.#readOnly = readOnly;
-    this.input.setReadOnly(!this.#opened || readOnly);
+    this.input.setReadOnly(readOnly);
     this.#root.toggleAttribute("data-jot-editor-read-only", readOnly);
   }
 
