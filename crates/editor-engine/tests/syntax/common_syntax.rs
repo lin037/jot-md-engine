@@ -645,6 +645,48 @@ fn inline_code_link_and_image_are_protected_structures() {
 }
 
 #[test]
+fn pasted_table_accepts_short_alignment_cells() {
+    let source = r#"| **is_VLM** | **新一级意图** | **新一级意图_en** | **新二级意图** | **现网对应链路** | **合版对应链路** |
+| - | - | - | - | - | - |
+|  | 知识问答 | Knowledge_QA | 常规 | 知识问答分支 | work agent -10月 |
+| 富信息化回答 | 富信息化分支 | work agent -12月 |   |   |   |
+| 地图 | 地图（独立链路，后面merge到富信息化） | work agent -12月 |   |   |   |
+| 解题答疑 | Solve_Reasoning | - | 教育 | work agent -12月 |   |
+| 多模态生成 | Generation | 文生图 | 创作agent | work agent -12月 |   |"#;
+    let syntax = parse_syntax(source);
+    let table = syntax.block(0).unwrap();
+    assert_eq!(
+        table.kind,
+        NodeKind::Table {
+            alignments: vec![TableAlignment::None; 6]
+        }
+    );
+    assert_eq!(syntax.block_count(), 1);
+    assert_eq!(table.children.len(), 6);
+    let aligned = parse_syntax("| A | B | C |\n| :- | -: | :-: |\n| - | - | - |");
+    assert_eq!(
+        aligned.block(0).unwrap().kind,
+        NodeKind::Table {
+            alignments: vec![
+                TableAlignment::Left,
+                TableAlignment::Right,
+                TableAlignment::Center
+            ],
+        }
+    );
+    for invalid in [
+        "| A | B |\n| - |",
+        "| A | B |\n| : | - |",
+        "| A | B |\n| -x | - |",
+    ] {
+        assert!(!matches!(
+            parse_syntax(invalid).block(0).unwrap().kind,
+            NodeKind::Table { .. }
+        ));
+    }
+}
+
+#[test]
 fn table_needs_pipes_on_every_consumed_row() {
     let syntax = parse_syntax("name | value\n:--- | ---:\n**a** | 1\nmissing pipe\nb | 2");
     assert_eq!(syntax.block_count(), 3);

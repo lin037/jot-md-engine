@@ -263,7 +263,7 @@ fn delimiter_alignment(cell: &str) -> Option<TableAlignment> {
         return None;
     }
     let dashes = &cell[from..to];
-    if dashes.len() < 3 || !dashes.bytes().all(|byte| byte == b'-') {
+    if dashes.is_empty() || !dashes.bytes().all(|byte| byte == b'-') {
         return None;
     }
     Some(match (left, right) {
@@ -293,7 +293,8 @@ mod tests {
         assert!(split_cells("a b").is_none());
         assert_eq!(split_cells("| a | b |").unwrap().len(), 2);
         assert_eq!(delimiter_alignment(":---:"), Some(TableAlignment::Center));
-        assert_eq!(delimiter_alignment("--"), None);
+        assert_eq!(delimiter_alignment("--"), Some(TableAlignment::None));
+        assert_eq!(delimiter_alignment("::"), None);
     }
 
     #[test]

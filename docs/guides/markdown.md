@@ -14,7 +14,7 @@ Jot implements a fast, predictable Markdown dialect designed for line-oriented i
 | Links & images | `[text](url)`, `![alt](url)`, `<https://example.org>`, `<user@example.org>`. Balanced parentheses in URLs are supported. |
 | Lists & tasks | Unordered (`-`, `*`, `+`), ordered (`1.`, `1)`), and task items (`- [ ]`, `- [x]`). Ordered items preserve source numbers. |
 | Math | Inline `$x+y$` or `\(x+y\)` on a single physical line. Block math via standalone `$$` / `$$`, `\[` / `\]`, or single-line `\[x+y\]`. |
-| Tables | GFM pipe tables. Header and delimiter row column counts must match; delimiter columns require at least three `-` (`:---`, `:---:`, `---:`). Escaped or code-wrapped pipes remain cell content. |
+| Tables | GFM pipe tables. Header and delimiter row column counts must match; delimiter columns require one or more `-` (`:-`, `:-:`, `-:`). Escaped or code-wrapped pipes remain cell content. |
 | Raw HTML | Displayed safely as literal text rather than injected as raw DOM HTML. |
 
 ## Key Design Differences
