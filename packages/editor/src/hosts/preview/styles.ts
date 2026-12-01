@@ -1,6 +1,8 @@
+import { SOURCE_HIGHLIGHT_CSS } from "../../components/source-highlight/styles.js";
 import { DEFAULT_QUOTE_MIN_CONTENT_WIDTH } from "../../layout/quote-geometry.js";
 
 export const EDITOR_SURFACE_CSS = `
+${SOURCE_HIGHLIGHT_CSS}
 .jot-editor-content,.jot-live-preview-content{--jot-heading-1-font-size:1.714286em;--jot-heading-2-font-size:1.428571em;--jot-heading-3-font-size:1.285714em;--jot-heading-4-font-size:1.142857em;--jot-heading-5-font-size:1em;--jot-heading-6-font-size:1em}
 .jot-editor-surface{position:relative;box-sizing:border-box;min-width:0;min-height:0;overflow:auto;contain:layout style;overflow-anchor:none}
 .jot-editor-content{position:relative;display:flex;flex-direction:column;min-height:100%;box-sizing:border-box;

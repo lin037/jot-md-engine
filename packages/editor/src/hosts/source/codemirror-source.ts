@@ -1,4 +1,5 @@
 import { editorI18nAt } from "../../core/i18n.js";
+import { sourceHighlighting } from "./source-highlight.js";
 import { ImageInput } from "./image-input.js";
 import { sourceSnapshot } from "../shared/source-snapshot.js";
 import {
@@ -207,6 +208,7 @@ export class CodeMirrorSource {
       sourceReadOnlyFilter,
       EditorState.phrases.of(i18n.phrases),
       sourceSearch(),
+      sourceHighlighting(options.session),
       this.#commandBindings.of(keymap.of(this.#commandKeymap())),
       keymap.of([
         { key: "Enter", run: view => options.autoCloseCodeFences !== false &&

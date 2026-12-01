@@ -30,6 +30,7 @@ export interface DomRenderContext {
     display: boolean,
     document: Document,
   ) => Node;
+  readonly highlightMathSource?: (element: HTMLElement, node: RenderNode, source: string) => void;
   readonly onLink?: (url: string, event: MouseEvent) => void;
 }
 
@@ -174,8 +175,9 @@ export class RenderNodeTranslator {
       const source = context.sourceForRange(contentRange);
       if (context.renderMath !== undefined) {
         element.replaceChildren(context.renderMath(source, true, context.document));
-      } else if (element.textContent !== source) {
-        element.textContent = source;
+      } else {
+        if (element.textContent !== source) element.textContent = source;
+        context.highlightMathSource?.(element, node, source);
       }
       return;
     }
@@ -497,6 +499,7 @@ export class RenderNodeTranslator {
         element.append(context.renderMath(source, true, context.document));
       } else {
         element.textContent = source;
+        context.highlightMathSource?.(element, node, source);
       }
       return;
     }

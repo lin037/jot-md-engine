@@ -116,10 +116,13 @@
     "@codemirror/commands": "^6.8.1",
     "@codemirror/lang-markdown": "^6.3.3",
     "@codemirror/language": "^6.12.4",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.1",
     "@jot-md/editor-protocol": "workspace:*",
+    "@lezer/highlight": "^1.2.3",
     "katex": "^0.18.1"
   },
   "devDependencies": {

@@ -9,6 +9,7 @@ const suites = {
     ["demo/editor-mermaid-viewport-browser.mjs"],
     ["demo/editor-mermaid-viewport-browser.mjs", "--preview"],
     ["demo/editor-html-inline-browser.mjs"],
+    ["demo/editor-source-highlight-browser.mjs", "--preview"],
     ["demo/demo-large-mixed-browser.mjs"],
   ],
   interaction: [
