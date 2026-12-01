@@ -36,7 +36,7 @@ try {
   const evaluate = expression => client.evaluate(expression);
   const wait = (expression, timeout = 20_000) => waitForEvaluation(client, expression, timeout);
   const view = "document.querySelector('.cm-content').cmTile.root.view";
-  const ready = "document.querySelector('#status').textContent==='正文已确认'";
+  const ready = "document.querySelector('#status').dataset.state==='complete'";
   const mode = async (value) => {
     await evaluate(`(()=>{const mode=document.querySelector('#mode'); mode.value=${JSON.stringify(value)}; mode.dispatchEvent(new Event('change'))})()`);
   };

@@ -35,6 +35,140 @@ try {
   assert.deepEqual(oversizedChunks.filter(file => initialScripts.includes(file)), [],
     "the default article must not fetch oversized JavaScript chunks");
   assert(!initialScripts.some(file => /^outline-/.test(file)), "outline is loaded on demand");
+  assert(!initialScripts.some(file => /^export-preview-/.test(file)), "export is loaded on demand");
+  await client.evaluate("document.querySelector('#open-export').click()");
+  await wait("document.querySelector('#export-status').dataset.exportState === 'ready'");
+  assert.deepEqual(await client.evaluate(`[...document.querySelectorAll('#export-settings select')].map(select => select.name)`),
+    ["preset", "paper", "font", "fontSize", "columns"], "export exposes the preset and four simple settings");
+  assert.equal(await client.evaluate("document.querySelector('#export-settings').querySelector('input, #arrange')"), null);
+  const previewSheet = () => client.evaluate(`(() => {
+    const paper = document.querySelector('#export-paper');
+    const page = paper.getBoundingClientRect();
+    const viewport = paper.parentElement.getBoundingClientRect();
+    const style = getComputedStyle(paper);
+    return { width: paper.offsetWidth, height: paper.offsetHeight, top: parseFloat(style.paddingTop),
+      displayedWidth: page.width, displayedHeight: page.height, viewportWidth: viewport.width, viewportHeight: viewport.height };
+  })()`);
+  const expectPaper = async (name, width, height, margin) => {
+    await client.evaluate(`(() => {
+      const select = document.querySelector('#export-settings [name=paper]');
+      select.value = ${JSON.stringify(name)};
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await wait(`(() => {
+      const paper = document.querySelector('#export-paper');
+      return paper.parentElement.style.getPropertyValue('--export-paper-height') === '${height}mm'
+        && Math.abs(paper.getBoundingClientRect().width - paper.parentElement.getBoundingClientRect().width) < 1;
+    })()`);
+    const sheet = await previewSheet();
+    const toPx = mm => mm * 96 / 25.4;
+    assert(Math.abs(sheet.width - toPx(width)) < 1 && Math.abs(sheet.height - toPx(height)) < 1, `${name} uses both paper dimensions`);
+    assert(Math.abs(sheet.top - toPx(margin)) < 1, `${name} preserves the preset margin`);
+    assert(Math.abs(sheet.displayedWidth - sheet.viewportWidth) < 1 &&
+      Math.abs(sheet.displayedHeight - sheet.viewportHeight) < 1, `${name} fits in the inspector without clipping the sheet`);
+  };
+  await expectPaper("A4", 210, 297, 16);
+  await expectPaper("Letter", 215.9, 279.4, 16);
+  await expectPaper("A5", 148, 210, 16);
+  await expectPaper("A4", 210, 297, 16);
+  await client.evaluate(`(() => {
+    window.demoExportContent = document.querySelector('#export-paper .print');
+    const preset = document.querySelector('#export-settings [name=preset]');
+    preset.value = 'compact';
+    preset.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  assert.equal(await client.evaluate("document.querySelector('#save-pdf').disabled"), false, "changing a preset keeps print available");
+  await wait("document.querySelector('#export-paper').style.getPropertyValue('--export-font-size') === '10pt'");
+  const printLayout = await client.evaluate(`new Promise(resolve => {
+    const print = window.print;
+    window.print = () => {
+      window.print = print;
+      const paper = document.querySelector('#export-paper');
+      resolve({ width: paper.parentElement.style.getPropertyValue('--export-paper-width'),
+        height: paper.parentElement.style.getPropertyValue('--export-paper-height'),
+        columns: getComputedStyle(paper.querySelector('.print')).columnCount,
+        lastPageRule: [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+          .filter(rule => rule instanceof CSSPageRule).at(-1).style.size });
+    };
+    const paper = document.querySelector('#export-settings [name=paper]');
+    paper.value = 'A5';
+    paper.dispatchEvent(new Event('change', { bubbles: true }));
+    const columns = document.querySelector('#export-settings [name=columns]');
+    columns.value = 'double';
+    columns.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#save-pdf').click();
+  })`);
+  assert.deepEqual(printLayout, { width: "148mm", height: "210mm", columns: "2", lastPageRule: "148mm 210mm" }, "printing before the debounce uses the latest settings");
+  await client.command("Emulation.setEmulatedMedia", { media: "print" });
+  try {
+    assert.equal(await client.evaluate("getComputedStyle(document.querySelector('#export-paper .print')).columnFill"),
+      "balance", "printing balances a short document across both columns");
+    assert.equal(await client.evaluate("getComputedStyle(document.querySelector('#export-paper .print')).overflow"),
+      "visible", "print uses native pagination with all content beyond the first preview page");
+  } finally {
+    await client.command("Emulation.setEmulatedMedia", { media: "" });
+  }
+  assert.equal(await client.evaluate("document.querySelector('#export-paper .print') === window.demoExportContent"), true,
+    "the same content stays mounted while settings reflow");
+  await client.evaluate(`(() => {
+    const view = document.querySelector('#editor-root .cm-content').cmTile.root.view;
+    window.demoOriginalSource = view.state.doc.toString();
+    view.dispatch({ changes: { from: 0, insert: '## EXPORT_LIVE_UPDATE\\n\\n' } });
+  })()`);
+  await wait("document.querySelector('#export-paper').textContent.includes('EXPORT_LIVE_UPDATE')");
+  const printedSource = await client.evaluate(`new Promise(resolve => {
+    const print = window.print;
+    window.print = () => {
+      window.print = print;
+      resolve(document.querySelector('#export-paper').textContent);
+    };
+    const view = document.querySelector('#editor-root .cm-content').cmTile.root.view;
+    view.dispatch({ changes: { from: 0, insert: '## EXPORT_PRINT_LATEST\\n\\n' } });
+    document.querySelector('#save-pdf').click();
+  })`);
+  assert(printedSource.includes("EXPORT_PRINT_LATEST"), "printing immediately after an edit waits for the latest text");
+  await client.evaluate(`(() => {
+    const view = document.querySelector('#editor-root .cm-content').cmTile.root.view;
+    const documentText = Array.from({ length: 90 }, (_, i) =>
+      'R' + String(i).padStart(3, '0') + ' ' + '多栏文档检查。'.repeat(10)).join('\\n\\n');
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: documentText } });
+  })()`);
+  await wait("document.querySelector('#export-paper').textContent.includes('R089')");
+  const columns = await client.evaluate(`(() => {
+    const flow = document.querySelector('#export-paper .print');
+    const bounds = flow.getBoundingClientRect();
+    const fragments = [...flow.querySelectorAll('p')].flatMap(node => [...node.getClientRects()]);
+    return { clip: getComputedStyle(flow).overflow,
+      columnStarts: [...new Set(fragments.filter(rect => rect.left < bounds.right).map(rect => Math.round(rect.left)))].length,
+      continues: fragments.at(-1).left >= bounds.right };
+  })()`);
+  assert.deepEqual(columns, { clip: "clip", columnStarts: 2, continues: true },
+    "the first sheet shows its two columns and clips overflow columns");
+  await expectPaper("A5", 148, 210, 12);
+  await client.evaluate(`(() => {
+    const settings = document.querySelector('#export-settings').elements;
+    settings.namedItem('columns').value = 'single';
+    settings.namedItem('font').value = 'serif';
+    settings.namedItem('fontSize').value = 'large';
+    settings.namedItem('columns').dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await wait(`getComputedStyle(document.querySelector('#export-paper .print')).columnCount === '1'`);
+  const singleLayout = await client.evaluate(`(() => {
+    const flow = document.querySelector('#export-paper .print');
+    const style = getComputedStyle(flow);
+    const last = flow.lastElementChild.getClientRects()[0];
+    return [style.fontFamily, style.fontSize, last.left >= flow.getBoundingClientRect().right];
+  })()`);
+  assert(singleLayout[0].startsWith("Georgia") && Math.abs(parseFloat(singleLayout[1]) - 16) < .01 && singleLayout[2],
+    "font and size reflow the preview and a single column still forms a physical page");
+  await client.evaluate(`(() => {
+    const view = document.querySelector('#editor-root .cm-content').cmTile.root.view;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: window.demoOriginalSource } });
+    delete window.demoOriginalSource;
+    delete window.demoExportContent;
+    document.querySelector('#close-inspector').click();
+  })()`);
+  await wait("document.querySelector('#export-panel').hidden");
   await client.evaluate(`(() => {
     const trigger = document.querySelector('#open-shortcuts');
     trigger.focus();
@@ -237,7 +371,7 @@ try {
   await wait(`document.querySelector('#editor-root').dataset.jotEditorMode === 'live-preview'`);
   await choose("sample", "mermaid");
   await client.evaluate(`document.querySelector('#load').click()`);
-  await wait(`document.querySelector('#status').textContent === '正文已确认' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`, 60000);
+  await wait(`document.querySelector('#status').dataset.state === 'complete' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`, 60000);
   assert(await client.evaluate(`document.querySelector('#mermaid').checked`), "Mermaid is enabled in the Demo");
   assert(await client.evaluate(`[...document.querySelectorAll('.jot-live-preview-source-heading')].some(n=>n.textContent.includes('图表后的章节'))`),
     "the heading after the unspaced diagram fence must remain a heading");
@@ -254,7 +388,7 @@ try {
     await choose("mode", "preview");
     const title = {list:"大列表", table:"大表格", code:"大代码块", text:"大文本"}[dataset];
     await wait(`document.querySelector('.jot-markdown-editor__surface [data-jot-kind="heading"]')?.textContent === ${JSON.stringify(title)}`, 90000);
-    await wait(`document.querySelector('#status').textContent === '正文已确认'`, 90000);
+    await wait(`document.querySelector('#status').dataset.state === 'complete'`, 90000);
     await settle();
     for (const ratio of [0, .5, 1]) {
       await client.evaluate(`(() => { const p = document.querySelector('.jot-markdown-editor__surface'); p.scrollTop = (p.scrollHeight-p.clientHeight)*${ratio}; })()`);

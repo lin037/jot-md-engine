@@ -11,140 +11,179 @@
       <header class="app-header">
         <div class="header-inner">
           <div class="identity"><img id="brand-logo" alt="" width="30" height="30" /><h1>Jot Markdown</h1></div>
-          <nav class="header-actions" aria-label="工作台面板">
-            <button id="open-shortcuts" type="button" aria-haspopup="dialog" disabled>快捷键</button>
-            <button id="open-outline" type="button" aria-controls="inspector" aria-expanded="false" disabled>大纲</button>
-            <button id="open-style" type="button" aria-controls="inspector" aria-expanded="false" disabled>样式</button>
-            <button id="open-performance" type="button" aria-controls="inspector" aria-expanded="false" disabled>运行数据</button>
+          <nav class="header-actions" aria-label="工作台面板" data-i18n-aria-label="navAriaLabel">
+            <button id="open-shortcuts" type="button" aria-haspopup="dialog" data-i18n="navShortcuts" disabled>快捷键</button>
+            <button id="open-outline" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navOutline" disabled>大纲</button>
+            <button id="open-style" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navStyle" disabled>样式</button>
+            <button id="open-export" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navExport" disabled>导出</button>
+            <button id="open-performance" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navPerformance" disabled>性能监控</button>
           </nav>
         </div>
       </header>
 
       <div class="workbar">
-        <div class="toolbar" aria-label="编辑器模式和示例">
-          <label>视图 <select id="mode" disabled>
-            <option value="live-preview" selected>即时预览</option>
-            <option value="split">源码与预览</option>
-            <option value="source">源码</option>
-            <option value="preview">只读预览</option>
-            <option value="pretext">预布局</option>
+        <div class="toolbar" aria-label="编辑器模式和示例" data-i18n-aria-label="workbarAriaLabel">
+          <label><span data-i18n="modeLabel">视图</span> <select id="mode" disabled>
+            <option value="live-preview" data-i18n="modeLivePreview" selected>即时预览</option>
+            <option value="split" data-i18n="modeSplit">源码与预览</option>
+            <option value="source" data-i18n="modeSource">纯源码</option>
+            <option value="preview" data-i18n="modePreview">只读预览</option>
+            <option value="pretext" data-i18n="modePretext">预布局视图</option>
           </select></label>
-          <label>组件语言 <select id="editor-locale">
-            <option value="auto">跟随浏览器</option>
+          <label><span data-i18n="localeLabel">语言</span> <select id="editor-locale">
+            <option value="auto" data-i18n="localeAuto">跟随浏览器</option>
             <option value="zh-CN" lang="zh-CN">简体中文</option>
             <option value="en" lang="en">English</option>
+            <option value="zh-TW" lang="zh-Hant">繁體中文</option>
+            <option value="ja" lang="ja">日本語</option>
           </select></label>
-          <label>示例 <select id="sample">
-            <option value="article">基础 Markdown</option>
-            <option value="text">混合大文本（约 1 MiB）</option>
-            <option value="list">列表（5,000 项）</option>
-            <option value="table">表格（2,000 行）</option>
-            <option value="code">代码（10,000 行）</option>
-            <option value="inline-task">任务与行内语法</option>
-            <option value="mermaid">Mermaid 图表</option>
+          <label><span data-i18n="sampleLabel">示例</span> <select id="sample">
+            <option value="article" data-i18n="sampleArticle">基础 Markdown</option>
+            <option value="export-report" data-i18n="sampleExportReport">技术说明（含图表公式）</option>
+            <option value="text" data-i18n="sampleText">1 MiB 混合长文档</option>
+            <option value="list" data-i18n="sampleList">5,000 项超长列表</option>
+            <option value="table" data-i18n="sampleTable">2,000 行大表格</option>
+            <option value="code" data-i18n="sampleCode">10,000 行代码块</option>
+            <option value="inline-task" data-i18n="sampleInlineTask">待办与行内语法</option>
+            <option value="mermaid" data-i18n="sampleMermaid">Mermaid 流程图</option>
           </select></label>
           <div class="sample-actions">
-            <button id="load" type="button" title="用所选示例替换全文" disabled>打开示例</button>
-            <button id="insert" type="button" disabled>插入到光标</button>
+            <button id="load" type="button" title="用所选示例替换当前内容" data-i18n="loadSample" data-i18n-title="loadSampleTitle" disabled>加载示例</button>
+            <button id="insert" type="button" data-i18n="insertSample" disabled>插入光标处</button>
           </div>
-          <button id="open-commands" type="button" class="command-trigger" disabled>命令面板 <kbd>Ctrl Shift P</kbd></button>
+          <button id="open-commands" type="button" class="command-trigger" disabled><span data-i18n="commandPalette">命令面板</span> <kbd>Ctrl Shift P</kbd></button>
         </div>
       </div>
 
       <div class="workspace">
         <div class="paper-area">
-          <div id="editor-root" aria-label="Markdown 编辑器"></div>
+          <div id="editor-root" aria-label="Markdown 编辑器" data-i18n-aria-label="editorAriaLabel"></div>
         </div>
 
         <aside id="inspector" class="inspector" aria-labelledby="inspector-title" hidden>
           <header class="panel-header">
-            <h2 id="inspector-title">样式</h2>
-            <button id="close-inspector" type="button" aria-label="关闭侧栏">关闭</button>
+            <h2 id="inspector-title">外观与样式</h2>
+            <button id="close-inspector" type="button" aria-label="关闭" data-i18n="closePanel" data-i18n-aria-label="closePanel">关闭</button>
           </header>
           <div id="outline-panel" class="panel-body" tabindex="-1" hidden></div>
           <section id="style-panel" class="panel-body" hidden>
             <div class="field-grid">
-              <label>字体 <select id="font" disabled>
-                <option value="sans" selected>系统字体</option>
-                <option value="serif">衬线</option>
-                <option value="mono">等宽</option>
+              <label><span data-i18n="styleFont">字体</span> <select id="font" disabled>
+                <option value="sans" data-i18n="styleFontSans" selected>系统无衬线</option>
+                <option value="serif" data-i18n="styleFontSerif">衬线体</option>
+                <option value="mono" data-i18n="styleFontMono">等宽字体</option>
               </select></label>
-              <label>代码行 <select id="code-wrap" disabled>
-                <option value="scroll">横向滚动</option>
-                <option value="wrap">自动换行</option>
+              <label><span data-i18n="styleCodeWrap">代码折行</span> <select id="code-wrap" disabled>
+                <option value="scroll" data-i18n="styleCodeScroll">横向滚动</option>
+                <option value="wrap" data-i18n="styleCodeWrapOption">自动换行</option>
               </select></label>
-              <label>字号 <input id="font-size" type="number" min="14" max="26" value="17" /></label>
-              <button id="theme" type="button" aria-pressed="false">深色主题</button>
+              <label><span data-i18n="styleFontSize">字号</span> <input id="font-size" type="number" min="14" max="26" value="17" /></label>
+              <button id="theme" type="button" aria-pressed="false" data-i18n="styleThemeDark">深色主题</button>
             </div>
-            <fieldset class="plugin-options"><legend>预览插件</legend>
-              <label><input id="mermaid" type="checkbox" checked disabled /> Mermaid 图表</label>
-              <label><input id="heading-fold" type="checkbox" checked disabled /> 标题折叠</label>
-              <label><input id="editor-toolbar" type="checkbox" checked disabled /> 编辑工具栏</label>
+            <fieldset class="plugin-options"><legend data-i18n="stylePlugins">内置插件</legend>
+              <label><input id="mermaid" type="checkbox" checked disabled /> <span data-i18n="stylePluginMermaid">Mermaid 图表</span></label>
+              <label><input id="heading-fold" type="checkbox" checked disabled /> <span data-i18n="stylePluginHeadingFold">标题折叠</span></label>
+              <label><input id="editor-toolbar" type="checkbox" checked disabled /> <span data-i18n="stylePluginToolbar">编辑工具栏</span></label>
             </fieldset>
             <div class="css-controls">
-              <label>CSS 目标 <select id="css-target"></select></label>
+              <label><span data-i18n="styleCssTarget">样式目标</span> <select id="css-target"></select></label>
               <code id="css-selector"></code>
-              <p id="css-help" class="panel-note">实时预览颜色。行高等尺寸由宿主的布局 API 设置。</p>
-              <label for="css-declarations">视觉声明</label>
+              <p id="css-help" class="panel-note" data-i18n="styleCssHelp">在此实时调试元素配色 CSS；字号、行高等布局尺寸通过编辑器 layout API 配置。</p>
+              <label for="css-declarations" data-i18n="styleCssDeclarations">自定义 CSS</label>
               <textarea id="css-declarations" rows="6" spellcheck="false" aria-describedby="css-help css-status"></textarea>
               <div class="inline-actions">
-                <button id="css-example" type="button">试用示例</button>
-                <button id="css-reset" type="button">清除此组件样式</button>
+                <button id="css-example" type="button" data-i18n="styleCssExample">填入示例</button>
+                <button id="css-reset" type="button" data-i18n="styleCssReset">清除此项样式</button>
               </div>
               <p id="css-status" class="panel-note" role="status"></p>
             </div>
           </section>
           <section id="performance-panel" class="panel-body" hidden>
-            <button id="load-large" type="button" class="action">打开 1 MiB 示例</button>
+            <button id="load-large" type="button" class="action" data-i18n="perfLoadLarge">加载 1 MiB 压力测试文档</button>
             <dl id="metric-cards" class="metric-cards">
               <div>
-                <dt><button type="button" aria-describedby="hint-confirm" aria-expanded="false">正文确认</button>
-                  <span role="tooltip" id="hint-confirm">从编辑器接到修改，到 Rust 把正文写入内存并将修订号传回页面。此时可以保存这版 Markdown。「—」表示还没有编辑记录。</span></dt>
+                <dt><button type="button" aria-describedby="hint-confirm" aria-expanded="false" data-i18n="perfConfirmLabel">输入同步耗时</button>
+                  <span role="tooltip" id="hint-confirm" data-i18n="perfConfirmHint">每次输入后，Wasm 引擎完成文档同步并可安全保存的耗时（ms）。显示「—」表示加载后尚未编辑。</span></dt>
                 <dd id="metric-confirm">—</dd>
               </div>
               <div>
-                <dt><button type="button" aria-describedby="hint-parse" aria-expanded="false">确认后语法解析</button>
-                  <span role="tooltip" id="hint-parse">从正文确认，到同一修订的 Markdown 语法全部就绪。「同次返回」表示确认时语法也已就绪。后台解析期间仍能保存和输入，未解析的位置先显示源码。</span></dt>
+                <dt><button type="button" aria-describedby="hint-parse" aria-expanded="false" data-i18n="perfParseLabel">后台语法解析</button>
+                  <span role="tooltip" id="hint-parse" data-i18n="perfParseHint">文本同步后，后台 Worker 完成全文语法分析的耗时。「即时完成」表示与输入同步同时就绪；后台解析期间仍能保存和输入，不阻塞编辑。</span></dt>
                 <dd id="metric-parse">—</dd>
               </div>
               <div>
-                <dt><button type="button" aria-describedby="hint-plan" aria-expanded="false">视口预览规划</button>
-                  <span role="tooltip" id="hint-plan">最近一次为可见区域选择预览内容所花的时间。不含图表渲染和浏览器绘制。</span></dt>
+                <dt><button type="button" aria-describedby="hint-plan" aria-expanded="false" data-i18n="perfPlanLabel">可见区渲染计算</button>
+                  <span role="tooltip" id="hint-plan" data-i18n="perfPlanHint">最近一次仅为当前屏幕可见区域计算渲染块所花的耗时（虚拟化增量计算，不含图表绘制与浏览器排版）。</span></dt>
                 <dd id="metric-plan">—</dd>
               </div>
               <div>
-                <dt><button type="button" aria-describedby="hint-rows" aria-expanded="false">已挂载行 / 全文行</button>
-                  <span role="tooltip" id="hint-rows">左侧是页面里实际挂载的编辑行，包含滚动缓冲区。右侧是全文的源码行数。只读视图按已挂载的顶层块计数。</span></dt>
+                <dt><button type="button" aria-describedby="hint-rows" aria-expanded="false" data-i18n="perfRowsLabel">DOM 行数 / 全文行数</button>
+                  <span role="tooltip" id="hint-rows" data-i18n="perfRowsHint">体现虚拟滚动效果：左侧为实际挂载到页面的 DOM 行数（含缓冲区），右侧为全文总行数。只读视图按顶层内容块计数。</span></dt>
                 <dd id="metric-rows">—</dd>
               </div>
               <div>
-                <dt><button type="button" aria-describedby="hint-heap" aria-expanded="false">页面 JS 堆</button>
-                  <span role="tooltip" id="hint-heap">浏览器报告的页面 JavaScript 堆用量。这个数值不能用来估算整个编辑器的内存。</span></dt>
+                <dt><button type="button" aria-describedby="hint-heap" aria-expanded="false" data-i18n="perfHeapLabel">页面 JS 内存</button>
+                  <span role="tooltip" id="hint-heap" data-i18n="perfHeapHint">当前页面 JavaScript 堆内存（仅 Chromium 浏览器提供）。独立运行的 Wasm 内存不计入此数值。</span></dt>
                 <dd id="metric-heap">—</dd>
               </div>
             </dl>
-            <h3>最近操作</h3>
-            <ol id="runtime-log" class="runtime-log" aria-label="最近编辑器操作"></ol>
+            <h3 data-i18n="perfRecentTitle">最近引擎事件</h3>
+            <ol id="runtime-log" class="runtime-log" aria-label="最近编辑器引擎事件" data-i18n-aria-label="perfRecentAriaLabel"></ol>
+          </section>
+          <section id="export-panel" class="panel-body" hidden>
+            <form id="export-settings">
+              <div class="export-fields">
+                <label class="export-preset"><span data-i18n="exportPreset">版式</span> <select name="preset">
+                  <option value="standard" data-i18n="exportPresetStandard">标准文档</option>
+                  <option value="compact" data-i18n="exportPresetCompact">紧凑打印</option>
+                  <option value="large" data-i18n="exportPresetLarge">大字阅读</option>
+                </select></label>
+                <label><span data-i18n="exportPaper">纸张</span> <select name="paper">
+                  <option>A4</option><option>Letter</option><option>A5</option>
+                </select></label>
+                <label><span data-i18n="exportFont">字体</span> <select name="font">
+                  <option value="sans" data-i18n="exportFontSans">无衬线</option><option value="serif" data-i18n="exportFontSerif">衬线</option>
+                </select></label>
+                <label><span data-i18n="exportFontSize">字号</span> <select name="fontSize">
+                  <option value="small" data-i18n="exportSizeSmall">小</option>
+                  <option value="standard" data-i18n="exportSizeStandard" selected>标准</option>
+                  <option value="large" data-i18n="exportSizeLarge">大</option>
+                </select></label>
+                <label><span data-i18n="exportColumns">分栏</span> <select name="columns">
+                  <option value="single" data-i18n="exportColumnsSingle">单栏</option><option value="double" data-i18n="exportColumnsDouble">双栏</option>
+                </select></label>
+              </div>
+              <div class="export-actions">
+                <button id="save-pdf" class="action" type="button" data-i18n="exportPrint" disabled>打印 / 保存 PDF</button>
+                <output id="export-status" role="status" data-i18n="exportReading">正在读取文档…</output>
+              </div>
+            </form>
+            <figure class="export-preview">
+              <figcaption data-i18n="exportPreviewCaption">第 1 页预览</figcaption>
+              <div class="export-preview-viewport">
+                <div id="export-paper" aria-label="导出文档首页预览" data-i18n-aria-label="exportPreviewAriaLabel"></div>
+              </div>
+            </figure>
           </section>
         </aside>
       </div>
       <footer class="statusbar">
-        <span id="status" title="正文确认后即可保存这版 Markdown。此示例只在浏览器内存中编辑。" role="status" aria-live="polite">正在加载…</span>
+        <span id="status" title="正文同步到 Wasm 引擎后即可安全保存。此示例仅在浏览器内存中编辑。" data-i18n-title="statusTitle" role="status" aria-live="polite">正在加载…</span>
         <span id="document-size"></span>
       </footer>
     </main>
 
     <dialog id="shortcut-dialog" class="shortcut-dialog" aria-labelledby="shortcut-title">
       <header class="panel-header">
-        <h2 id="shortcut-title">快捷键</h2>
-        <form method="dialog"><button>关闭</button></form>
+        <h2 id="shortcut-title" data-i18n="shortcutsTitle">快捷键设置</h2>
+        <form method="dialog"><button data-i18n="shortcutsClose">关闭</button></form>
       </header>
       <div class="shortcut-filter">
-        <label>键位方案 <select id="shortcut-platform">
+        <label><span data-i18n="shortcutsPlatform">键位方案</span> <select id="shortcut-platform">
           <option value="mac">macOS</option>
           <option value="windows">Windows</option>
         </select></label>
-        <label>筛选 <input id="shortcut-search" type="search" placeholder="按命令或键位搜索" autofocus /></label>
+        <label><span data-i18n="shortcutsFilter">筛选</span> <input id="shortcut-search" type="search" placeholder="按命令名或快捷键搜索" data-i18n-placeholder="shortcutsSearchPlaceholder" autofocus /></label>
         <p id="shortcut-storage-status" class="panel-note" role="status"></p>
       </div>
       <div id="shortcuts"></div>

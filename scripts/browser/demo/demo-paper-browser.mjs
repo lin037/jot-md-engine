@@ -39,8 +39,18 @@ try {
  assert.equal(await localeValue(), 'auto');
  await choose('#editor-locale', 2);
  assert.equal(await toolbarBold(), 'Bold');
+ assert.equal(await c.evaluate("document.querySelector('#open-performance').textContent"), 'Performance');
+ assert.equal(await c.evaluate("document.querySelector('#status').textContent"), 'Synced');
+ await choose('#editor-locale', 3);
+ assert.equal(await toolbarBold(), '粗體');
+ assert.equal(await c.evaluate("document.querySelector('#open-performance').textContent"), '效能監控');
+ await choose('#editor-locale', 4);
+ assert.equal(await toolbarBold(), '太字');
+ assert.equal(await c.evaluate("document.querySelector('#open-performance').textContent"), 'パフォーマンス');
  await choose('#editor-locale', 1);
  assert.equal(await toolbarBold(), '加粗');
+ assert.equal(await c.evaluate("document.querySelector('#open-performance').textContent"), '性能监控');
+ assert.equal(await c.evaluate("document.querySelector('#status').textContent"), '正文已同步');
  await choose('#editor-locale', 0);
  assert.equal(await c.evaluate("localStorage.getItem('jot-demo.editor-locale')"), null);
  await choose('#editor-locale', 1);
@@ -158,7 +168,7 @@ try {
  assert.equal(await c.evaluate(`document.querySelector('#metric-parse').textContent`),'—','opening a document alone has no post-edit parse duration');
  await screenshot('workspace-wide');
  await click('#load-large');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' &&
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' &&
    document.querySelector('.cm-content').cmTile.root.view.state.doc.length>400000 &&
    /ms$/.test(document.querySelector('#metric-confirm').textContent) &&
    /ms$/.test(document.querySelector('#metric-parse').textContent)`,90000);
@@ -167,7 +177,7 @@ try {
    return {mounted,total,log:document.querySelectorAll('#runtime-log li').length,heap:document.querySelector('#metric-heap').textContent};
  })()`);
  assert(runtime.mounted>0 && runtime.mounted<350 && runtime.total>5000 && runtime.log>0 && runtime.log<=12,JSON.stringify(runtime));
- assert.match(runtime.heap,/MiB|浏览器未提供/);
+ assert.match(runtime.heap,/MiB|仅 Chromium 可查看|Chromium only/);
  const pos=await c.evaluate(`(()=>{const box=document.querySelector('#metric-cards button').getBoundingClientRect();return{x:box.x+6,y:box.y+box.height/2}})()`);
  await c.command('Input.dispatchMouseEvent',{type:'mouseMoved',...pos});
  assert(await c.evaluate(`document.querySelector('#hint-confirm').checkVisibility()`),'hover opens the local metric hint');
@@ -204,7 +214,7 @@ try {
  await c.command('Emulation.setTouchEmulationEnabled',{enabled:false});
  await click('#close-inspector');
  await choose('#sample',0);await click('#load');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' &&
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' &&
    document.querySelector('.cm-content').cmTile.root.view.state.doc.toString()===${JSON.stringify(initialSource)}`,30000);
  evidence.push({case:'large-document-runtime-panel',...runtime});
 
@@ -221,7 +231,7 @@ try {
   await choose('#font',['sans','serif','mono'].indexOf(scenario.font));
   await chooseTheme(scenario.theme);
   await settle();
-  await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认'`,20000);
+  await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete'`,20000);
   assert.equal(await source(),initialSource,`${scenario.font}/${scenario.theme}: appearance changes preserve Markdown`);
   const presentation=await c.evaluate(`(()=>{const root=document.querySelector('#editor-root'),content=root.querySelector('.cm-content'),s=getComputedStyle(root),t=getComputedStyle(content),toolbar=getComputedStyle(document.querySelector('.toolbar label'));return{mode:root.dataset.jotEditorMode,font:t.fontFamily,size:parseFloat(t.fontSize),color:s.color,background:s.backgroundColor,muted:toolbar.color,surround:getComputedStyle(document.documentElement).backgroundColor,pageOverflow:document.documentElement.scrollWidth-innerWidth,scroller:root.querySelector('.cm-scroller').clientWidth,scrollWidth:root.querySelector('.cm-scroller').scrollWidth,wideNonCodeLines:[...content.querySelectorAll('.cm-line:not(.jot-live-preview-native-block--fenced-code)')].filter(line=>line.scrollWidth>line.clientWidth+1).map(line=>({text:line.textContent.slice(0,60),client:line.clientWidth,scroll:line.scrollWidth}))}})()`);
   assert.equal(presentation.mode,'live-preview');assert.equal(presentation.size,17);
@@ -261,11 +271,11 @@ try {
  await click('.jot-table-grid-body .jot-table-cell[data-jot-column-index="0"]');
  await waitForEvaluation(c,`!document.querySelector('[data-jot-table-command="table.insert-column-after"]')?.disabled`,10000);
  await click('[data-jot-table-command="table.insert-column-after"]');
- await waitForEvaluation(c,`document.querySelector('.jot-table')?.getAttribute('aria-colcount')==='3' && document.querySelector('#status').textContent==='正文已确认'`,20000);
+ await waitForEvaluation(c,`document.querySelector('.jot-table')?.getAttribute('aria-colcount')==='3' && document.querySelector('#status').dataset.state==='complete'`,20000);
  await click('.jot-table-grid-body .jot-table-cell[data-jot-column-index="1"]');
  await waitForEvaluation(c,`!document.querySelector('[data-jot-table-command="table.delete-column"]')?.disabled`,10000);
  await click('[data-jot-table-command="table.delete-column"]');
- await waitForEvaluation(c,`document.querySelector('.jot-table')?.getAttribute('aria-colcount')==='2' && document.querySelector('#status').textContent==='正文已确认'`,20000);
+ await waitForEvaluation(c,`document.querySelector('.jot-table')?.getAttribute('aria-colcount')==='2' && document.querySelector('#status').dataset.state==='complete'`,20000);
  assert.equal(await source(),initialSource,'inserting then deleting the new column restores the exact original Markdown');
  evidence.push({case:'table-column-round-trip',table:await tableGeometry()});
 
@@ -287,15 +297,15 @@ try {
  const taskSampleIndex=await c.evaluate(`[...document.querySelector('#sample').options].findIndex(option=>option.value==='inline-task')`);
  assert(taskSampleIndex>=0,'the inline syntax example is available');
  await choose('#sample',taskSampleIndex);await click('#load');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' && !!document.querySelector('.jot-live-preview-task-checkbox')`,20000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-live-preview-task-checkbox')`,20000);
  await wheel(-5000);
  assert((await source()).includes('- [ ] 整理资料'),'the example loads through the demo controls');
  await click('.jot-live-preview-task-checkbox');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认'`,20000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete'`,20000);
  assert((await source()).includes('- [x] 整理资料'),'the task checkbox writes back to Markdown');
  evidence.push({case:'inline-task-example',mode:await c.evaluate(`document.querySelector('#editor-root').dataset.jotEditorMode`)});
  await click('.jot-live-preview-task-checkbox');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认'`,20000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete'`,20000);
  assert((await source()).includes('- [ ] 整理资料'),'the task can be unchecked again');
  await choose('#mode',4);
  await waitForEvaluation(c,`document.querySelector('#editor-root').dataset.jotEditorMode==='pretext' && [...document.querySelectorAll('.jot-pretext-block__preview')].some(n=>n.textContent.includes('☐ 整理资料')) && [...document.querySelectorAll('.jot-pretext-block__preview')].some(n=>n.textContent.includes('☑ 完成初稿'))`,20000);
@@ -305,7 +315,7 @@ try {
  const mermaidIndex=await c.evaluate(`[...document.querySelector('#sample').options].findIndex(option=>option.value==='mermaid')`);
  assert(mermaidIndex>=0,'the diagram example is available');
  await choose('#sample',mermaidIndex);await click('#load');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`,60000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`,60000);
  const mermaidSource=await source();
  assert(mermaidSource.includes('```mermaid'),'the external-style unspaced fence is preserved');
  assert.equal(await c.evaluate(`document.querySelector('#mermaid').checked`),true,'the demo plugin starts enabled');
@@ -325,7 +335,7 @@ try {
  const longSource=`# 横向滚动\n\n\`\`\` ts\n${longLine}\nconst second = 2;\n\`\`\`\n\n## 后续标题\n`;
  await c.evaluate(`(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.focus();v.dispatch({selection:{anchor:0,head:v.state.doc.length}})})()`);
  await c.command('Input.insertText',{text:longSource});
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' && !!document.querySelector('.jot-live-preview-code-scroll .jot-code-line')`,30000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-live-preview-code-scroll .jot-code-line')`,30000);
  await wheel(-5000);
  const beforeCode=await codeGeometry();
  assert(beforeCode.codeWidth>beforeCode.codeClient+500,'the fixture must overflow the code viewport');
@@ -348,13 +358,13 @@ try {
  await c.command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
  await settle();
  await c.command('Input.insertText',{text:'测'});
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认'`,20000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete'`,20000);
  assert((await source()).includes('测// line-end'),'typing at the scrolled caret changes the intended source');
  const afterTyping=await codeGeometry();
  assert(afterTyping.codeScroll>500 && afterTyping.outerScroll===0,'typing keeps the code viewport and the outer document in place');
  assert(afterTyping.caretLeft>=afterTyping.codeLeft-1&&afterTyping.caretRight<=afterTyping.codeRight+1,'the caret remains visible after typing');
  for(const type of ['keyDown','keyUp'])await c.command('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' && document.querySelectorAll('.jot-live-preview-code-scroll .jot-code-line').length===3`,20000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' && document.querySelectorAll('.jot-live-preview-code-scroll .jot-code-line').length===3`,20000);
  assert((await source()).includes('测\n// line-end'),'Enter keeps editing inside the same code block');
  assert.equal(await c.evaluate(`document.querySelectorAll('.jot-live-preview-code-scroll').length`),1,'the edited code lines stay in one block');
  evidence.push({case:'long-code-horizontal-edit',beforeCode,atEnd,afterTyping});
@@ -362,7 +372,7 @@ try {
  const wrapSource=`# 代码换行\n\n\`\`\` ts\nconst value = "${'中文abc  '.repeat(55)}";\n第二行\n\`\`\`\n\n## 之后\n`;
  await c.evaluate(`(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.focus();v.dispatch({selection:{anchor:0,head:v.state.doc.length}})})()`);
  await c.command('Input.insertText',{text:wrapSource});
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' && !!document.querySelector('.jot-code-line')`,30000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-code-line')`,30000);
  await choose('#code-wrap',1);
  await waitForEvaluation(c,`document.querySelector('.cm-content').dataset.jotCodeWrap==='wrap' && document.querySelector('.jot-code-line')?.getBoundingClientRect().height>40`,20000);
  assert.equal(await source(),wrapSource,'switching to wrap does not change Markdown');
@@ -370,7 +380,7 @@ try {
  assert.equal(wrapped.whiteSpace,'pre-wrap');assert(wrapped.scroll<=wrapped.client+1,'wrapped code does not overflow horizontally');
  for(const type of ['mousePressed','mouseReleased'])await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x:wrapped.x,y:wrapped.y});
  const insertion=await c.evaluate(`document.querySelector('.cm-content').cmTile.root.view.state.selection.main.head`);
- await c.command('Input.insertText',{text:'测'});await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认'`,20000);
+ await c.command('Input.insertText',{text:'测'});await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete'`,20000);
  const editedWrap=wrapSource.slice(0,insertion)+'测'+wrapSource.slice(insertion);
  assert.equal(await source(),editedWrap,'clicking a visual continuation line edits its real source position');
  await choose('#mode',3);
@@ -390,7 +400,7 @@ try {
 
  const codeIndex=await c.evaluate(`[...document.querySelector('#sample').options].findIndex(option=>option.value==='code')`);
  await choose('#sample',codeIndex);await click('#load');
- await waitForEvaluation(c,`document.querySelector('#status').textContent==='正文已确认' && (document.querySelector('.cm-content')?.cmTile?.root?.view?.state.doc.lines ?? 0)>10000`,60000);
+ await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete' && (document.querySelector('.cm-content')?.cmTile?.root?.view?.state.doc.lines ?? 0)>10000`,60000);
  for(const ratio of [0,.5,1]) {
   if(ratio===1) {
    const point=await c.evaluate(`(()=>{const t=[...document.querySelectorAll('.jot-direct-scrollbar')].find(n=>getComputedStyle(n).display!=='none'),r=t.getBoundingClientRect();return{x:(r.left+r.right)/2,y:r.bottom-4}})()`);

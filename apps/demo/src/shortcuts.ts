@@ -3,8 +3,10 @@ import {
   type MarkdownEditor,
 } from "../../../packages/editor/src/component/index.js";
 import { defaultEditorShortcuts } from "../../../packages/editor/src/components/commands.js";
+import { demoMessages } from "./i18n.js";
 
 type ShortcutPlatform = "mac" | "windows";
+type StorageStatusKey = "default" | "loadedSaved" | "loadFailed" | "saved" | "saveError" | "platformSaveError";
 
 export function bindShortcuts(editor: MarkdownEditor): () => void {
   const dialog = document.querySelector<HTMLDialogElement>("#shortcut-dialog")!;
@@ -17,8 +19,23 @@ export function bindShortcuts(editor: MarkdownEditor): () => void {
   let form: ReturnType<typeof mountShortcutSettings> | undefined;
   let platform: ShortcutPlatform = /Mac|iPhone|iPad/u.test(navigator.platform) ? "mac" : "windows";
   let switching = false;
+  let statusKey: StorageStatusKey = "default";
   const platformStorage = "jot-demo.shortcut-platform";
   const storageKey = () => `jot-demo.shortcuts.${platform === "mac" ? "mac" : "other"}`;
+
+  function setStatus(next: StorageStatusKey): void {
+    statusKey = next;
+    const messages = demoMessages(editor.i18n.locale);
+    const map: Record<StorageStatusKey, string> = {
+      default: messages.shortcutsDefault,
+      loadedSaved: messages.shortcutsLoadedSaved,
+      loadFailed: messages.shortcutsLoadFailed,
+      saved: messages.shortcutsSaved,
+      saveError: messages.shortcutsSaveError,
+      platformSaveError: messages.shortcutsPlatformSaveError,
+    };
+    status.textContent = map[next];
+  }
 
   try {
     const savedPlatform = localStorage.getItem(platformStorage);
@@ -37,13 +54,13 @@ export function bindShortcuts(editor: MarkdownEditor): () => void {
       const overrides: unknown = JSON.parse(stored ?? "{}");
       if (typeof overrides !== "object" || overrides === null || Array.isArray(overrides) ||
           Object.values(overrides).some(key => key !== null && typeof key !== "string")) {
-        throw new Error("无效的快捷键配置");
+        throw new Error("Invalid shortcut config");
       }
       commands.setShortcutDefaults(defaults, overrides as Record<string, string | null>, next);
-      status.textContent = currentOverrides() === "{}" ? "正在使用默认快捷键。" : "已载入此浏览器保存的快捷键。";
+      setStatus(currentOverrides() === "{}" ? "default" : "loadedSaved");
     } catch {
       commands.setShortcutDefaults(defaults, {}, next);
-      status.textContent = "无法载入本地配置，正在使用默认快捷键。";
+      setStatus("loadFailed");
     }
     switching = false;
   }
@@ -72,15 +89,18 @@ export function bindShortcuts(editor: MarkdownEditor): () => void {
     try {
       if (hasOverrides) localStorage.setItem(storageKey(), overrides);
       else localStorage.removeItem(storageKey());
-      status.textContent = hasOverrides ? "已保存到此浏览器。" : "正在使用默认快捷键。";
+      setStatus(hasOverrides ? "saved" : "default");
     } catch {
-      status.textContent = "浏览器无法保存，改键仅本次有效。";
+      setStatus("saveError");
     }
     // 表单自身收到同一个通知后会重画行。
     queueMicrotask(filterRows);
   });
 
-  const stopLocale = editor.i18n.subscribe(filterRows);
+  const stopLocale = editor.i18n.subscribe(() => {
+    setStatus(statusKey);
+    filterRows();
+  });
   search.addEventListener("input", filterRows);
   platformInput.addEventListener("change", () => {
     form?.dispose();
@@ -88,7 +108,7 @@ export function bindShortcuts(editor: MarkdownEditor): () => void {
     form = mountShortcutSettings(formHost, commands, editor.i18n);
     filterRows();
     try { localStorage.setItem(platformStorage, platform); }
-    catch { status.textContent = "浏览器无法保存所选键位方案。"; }
+    catch { setStatus("platformSaveError"); }
   });
   trigger.addEventListener("click", () => {
     form?.dispose();

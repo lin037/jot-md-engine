@@ -129,7 +129,7 @@ try {
     document.fonts.dispatchEvent(new Event('loadingdone'));
     window.resumeRootProjection();
   })()`);
-  await waitForEvaluation(client, `document.querySelector('#status').textContent==='正文已确认' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`, 60_000);
+  await waitForEvaluation(client, `document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`, 60_000);
   const nodeFill = `getComputedStyle(document.querySelector('.jot-mermaid[data-jot-mermaid-theme="base"] .node rect')).fill`;
   assert.equal(await client.evaluate(nodeFill), 'rgb(232, 240, 232)', 'the light chart uses the Demo palette');
   await client.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
@@ -201,7 +201,7 @@ try {
   const longSource = `# 系统管理\n\n${fence}mermaid\nflowchart LR\n  SA["${longLabel}"] --> P[项目]\n  P --> A[项目授权]\n${fence}\n\n## 后续内容`;
   const insideLabel = longSource.indexOf(longLabel) + 1;
   await client.evaluate(`(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.focus();v.dispatch({changes:{from:0,to:v.state.doc.length,insert:${JSON.stringify(longSource)}},selection:{anchor:${insideLabel}}})})()`);
-  await waitForEvaluation(client, `document.querySelector('#status').textContent==='正文已确认' && !!document.querySelector('.jot-live-preview-code-scroll .jot-code-line')`, 30_000);
+  await waitForEvaluation(client, `document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-live-preview-code-scroll .jot-code-line')`, 30_000);
   const longBefore = await client.evaluate(`(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,w=document.querySelector('.jot-live-preview-code-scroll'),line=[...w.querySelectorAll('.jot-code-line')].find(n=>n.textContent.includes('SA[')),r=line.getBoundingClientRect(),p=w.getBoundingClientRect(),e=document.scrollingElement;return{actual:line.textContent,expected:v.state.doc.lineAt(v.posAtDOM(line,0)).text,scrollWidth:w.scrollWidth,clientWidth:w.clientWidth,outerOverflow:e.scrollWidth-e.clientWidth,point:{x:p.left+p.width/2,y:(r.top+r.bottom)/2}}})()`);
   assert.equal(longBefore.actual, longBefore.expected, 'a long graph source line is painted once');
   assert(longBefore.scrollWidth > longBefore.clientWidth + 100 && longBefore.outerOverflow <= 1, 'the long source scrolls within its code block');
@@ -250,7 +250,7 @@ try {
   const at = await client.evaluate(`document.querySelector('.cm-content').cmTile.root.view.state.selection.main.head`);
   assert(at > longSource.indexOf(longLabel) && at < longSource.indexOf(longLabel) + longLabel.length, 'a click after horizontal scrolling maps into the actual label');
   await client.command('Input.insertText', { text: '测' });
-  await waitForEvaluation(client, `document.querySelector('#status').textContent==='正文已确认'`, 20_000);
+  await waitForEvaluation(client, `document.querySelector('#status').dataset.state==='complete'`, 20_000);
   const longAfter = await client.evaluate(`(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,w=document.querySelector('.jot-live-preview-code-scroll'),line=[...w.querySelectorAll('.jot-code-line')].find(n=>n.textContent.includes('SA['));return{source:v.state.doc.toString(),actual:line.textContent,expected:v.state.doc.lineAt(v.posAtDOM(line,0)).text,scrollLeft:w.scrollLeft}})()`);
   assert.equal(longAfter.source, longSource.slice(0, at) + '测' + longSource.slice(at), 'editing updates exactly the selected source position');
   assert.equal(longAfter.actual, longAfter.expected, 'editing does not duplicate the visible source');
@@ -269,33 +269,90 @@ try {
   const toggle = ".jot-mermaid__toggle";
   const geometry = () => client.evaluate(`(()=>{
     const svg=document.querySelector('${chart} svg'), viewport=svg.parentElement, page=document.scrollingElement;
-    const rect=svg.getBoundingClientRect();
-    return { id:svg.id, natural:svg.viewBox.baseVal.width, naturalHeight:svg.viewBox.baseVal.height,
+    const rect=svg.getBoundingClientRect(), label=svg.querySelector('g.node .nodeLabel');
+    const labelPx=label ? parseFloat(getComputedStyle(label).fontSize)*svg.getScreenCTM().a : undefined;
+    return { id:svg.id, labelPx, natural:svg.viewBox.baseVal.width, naturalHeight:svg.viewBox.baseVal.height,
       rendered:rect.width, renderedHeight:rect.height, viewport:viewport.clientWidth, viewportHeight:viewport.clientHeight,
       overflowX:viewport.scrollWidth-viewport.clientWidth, overflowY:viewport.scrollHeight-viewport.clientHeight,
       pageOverflow:page.scrollWidth-page.clientWidth, scrollLeft:viewport.scrollLeft, scrollTop:viewport.scrollTop };
   })()`);
+  const positions = () => client.evaluate(`[...document.querySelectorAll('.jot-mermaid g.node')].map(node=>{const p=node.transform.baseVal.consolidate().matrix;return {x:p.e,y:p.f}})`);
+  const fitsWithoutScroll = ({ rendered, viewport, overflowX, pageOverflow }) =>
+    rendered <= viewport + 1 && overflowX <= 1 && pageOverflow <= 1;
   const wideSource = await openDiagram(`flowchart LR\n${chain}`);
-  const overviewWide = await geometry();
-  evidence.push({ case: 'wide-overview', ...overviewWide });
-  assert(overviewWide.natural > overviewWide.viewport + 100 && overviewWide.rendered <= overviewWide.viewport + 1 &&
-    overviewWide.overflowX <= 1 && overviewWide.pageOverflow <= 1, `the wide overview fits as a whole: ${JSON.stringify(overviewWide)}`);
-  await waitForEvaluation(client, `document.querySelector('${toggle}')?.hidden===false`, 5_000);
-  assert.equal(await client.evaluate(`document.querySelector('${toggle}').textContent`), '查看原尺寸');
-  const click = async (selector) => {
-    const point = await client.evaluate(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
-    for (const type of ['mousePressed', 'mouseReleased']) await client.command('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...point });
-  };
-  await click(toggle);
-  const detail = await geometry();
-  assert.equal(detail.id, overviewWide.id, 'detail uses the same rendered SVG and leaves the code block in preview');
-  assert(detail.rendered >= detail.natural - 1 && detail.overflowX > 100 && detail.pageOverflow <= 1,
-    `detail keeps natural label scale and scrolls locally: ${JSON.stringify(detail)}`);
-  const offset = await client.evaluate(`(()=>{const viewport=document.querySelector('.jot-mermaid__viewport');viewport.scrollLeft=250;return viewport.scrollLeft})()`);
-  assert(offset > 100, 'offscreen nodes are reachable within the diagram');
-  await click(toggle);
-  assert.deepEqual(await geometry(), overviewWide, 'overview restores the fit and scroll position');
+  const rowLayout = await positions();
+  const rowSize = await geometry();
+  assert(rowLayout.some((point, i) => i && point.y > rowLayout[i - 1].y && point.x < rowLayout[i - 1].x),
+    'a long LR chain starts a new row without changing reading direction');
+  assert(fitsWithoutScroll(rowSize) && Math.abs(rowSize.natural - rowSize.rendered) < 1,
+    `the LR chain retains its natural scale without an inner or outer scrollbar: ${JSON.stringify(rowSize)}`);
+  evidence.push({ case: 'folded-rows', rowSize });
   assert.equal(await client.evaluate("document.querySelector('.cm-content').cmTile.root.view.state.doc.toString()"), wideSource);
+
+  await openDiagram(`---\nconfig:\n  layout: dagre\n---\nflowchart LR\n${chain}`);
+  const oversized = await geometry();
+  assert(oversized.natural > oversized.viewport && fitsWithoutScroll(oversized),
+    `an explicitly wide SVG fits by width: ${JSON.stringify(oversized)}`);
+  evidence.push({ case: 'oversized-explicit-layout', oversized });
+
+  await openDiagram(`flowchart TD\n${chain}`);
+  const chainLayout = await positions();
+  const chainSize = await geometry();
+  assert(new Set(chainLayout.map(p => p.x)).size > 1 && chainSize.overflowX <= 1, `chain wraps into columns: ${JSON.stringify(chainLayout)}`);
+  assert(Math.abs(chainSize.rendered - chainSize.natural) <= 1 && chainSize.labelPx > 0);
+  evidence.push({case:'folded-chain', chainLayout, chainSize});
+  const chainShot = await client.command('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(resolve(output, 'folded-chain.png'), Buffer.from(chainShot.data, 'base64'));
+  // Vary only the content box, as when dragging a sidebar. Track actual stage
+  // creations and committed SVGs independently of the host's ResizeObserver.
+  await client.evaluate(`(()=>{
+    window.diagramChanges = {stages:0, commits:0, loading:0};
+    window.layoutTimes = [];
+    let started;
+    const host = document.querySelector('.jot-plugin-block');
+    window.layoutObserver = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if(node.nodeType !== 1) continue;
+        if(node.matches('[data-jot-mermaid-stage]')) {diagramChanges.stages++;started=performance.now()}
+        if(record.target === host && node.matches('.jot-mermaid')) {diagramChanges.commits++;if(started!==undefined){layoutTimes.push(performance.now()-started);started=undefined}}
+        if(record.target === host && node.matches('.jot-plugin-block__status')) diagramChanges.loading++;
+      }
+    });
+    layoutObserver.observe(document.body,{childList:true,subtree:true});
+  })()`);
+  const drag = widths => client.evaluate(`(async()=>{
+    const block=document.querySelector('.jot-plugin-block');
+    for (const w of ${JSON.stringify(widths)}) {
+      block.style.width = w+'px';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    }
+  })()`);
+  await drag([780, 765, 750, 740]);
+  assert.deepEqual(await client.evaluate('diagramChanges'), {stages:0, commits:0, loading:0});
+  await drag([300]);
+  await waitForEvaluation(client, 'diagramChanges.commits === 1', 15_000);
+  const narrow = await positions();
+  assert(narrow.every((p, i) => i === 0 || p.y > narrow[i - 1].y), `the narrow pane keeps a single column: ${JSON.stringify({ narrow, size: await geometry() })}`);
+  const narrowSize = await geometry();
+  assert(Math.abs(narrowSize.natural - narrowSize.rendered) < 1 && narrowSize.overflowX <= 1);
+  assert(Math.abs(narrowSize.labelPx - chainSize.labelPx) < .1, 'changing column count preserves the effective label font size');
+  await drag([290, 280, 270, 740]);
+  await waitForEvaluation(client, 'diagramChanges.commits === 2', 15_000);
+  assert.deepEqual(await positions(), chainLayout);
+  const changes = await client.evaluate('diagramChanges');
+  assert.deepEqual(changes, {stages:1, commits:2, loading:0}, 'returning to a cached width skips Mermaid rendering');
+  evidence.push({case:'width-changes', changes, narrowSize, stageToCommitMs:await client.evaluate('layoutTimes')});
+  await client.evaluate("layoutObserver.disconnect();document.querySelector('.jot-plugin-block').style.removeProperty('width')");
+  const setFontSize = size => client.evaluate(`(()=>{
+    const field=document.querySelector('#font-size');field.value=${size};field.dispatchEvent(new Event('change'));
+  })()`);
+  await setFontSize(22);
+  await waitForEvaluation(client, `parseFloat(getComputedStyle(document.querySelector('${chart} g.node .nodeLabel')).fontSize) === 22`, 15_000);
+  const largerText = await geometry();
+  assert(fitsWithoutScroll(largerText) && Math.abs(largerText.labelPx - 22) < .1);
+  await setFontSize(17);
+  await waitForEvaluation(client, `parseFloat(getComputedStyle(document.querySelector('${chart} g.node .nodeLabel')).fontSize) === 17`, 15_000);
+  evidence.push({ case: 'font-setting', largerText });
 
   for (const [name, graph, nodes, edges] of [['routing', routing, 12, 14], ['dense', dense, 18, 34]]) {
     await openDiagram(`---\nconfig:\n  layout: dagre\n  flowchart:\n    nodeSpacing: 50\n    rankSpacing: 50\n    padding: 15\n    wrappingWidth: 200\n---\n${graph}`);
@@ -310,20 +367,84 @@ try {
     assert(before.cubicEdges > 0 && after.cubicEdges === 0, 'the default flowchart uses ELK routes and an explicit Dagre layout still works');
     assert(after.height < before.height && after.crossings <= before.crossings, `shorter routes without extra crossings: ${JSON.stringify({ before, after })}`);
     if (name === 'dense') assert(after.crossings <= before.crossings * .8, 'dense graph reduces transverse crossings');
-    assert(overview.naturalHeight > 800 && overview.renderedHeight <= Math.min(850 * .48, 440) + 1 &&
-      overview.overflowY <= 1, 'the tall graph fits into a bounded overview');
+    assert(fitsWithoutScroll(overview), 'branching and cyclic diagrams fit without scrollbars');
     const shot = await client.command('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(resolve(output, `${name}-overview.png`), Buffer.from(shot.data, 'base64'));
-    await click(toggle);
-    const tallDetail = await geometry();
-    assert.equal(tallDetail.id, overview.id);
-    assert(tallDetail.viewportHeight <= Math.min(850 * .65, 640) + 1 && tallDetail.overflowY > 100);
-    await client.evaluate("document.querySelector('.jot-mermaid__viewport').focus()");
-    for (const type of ['keyDown', 'keyUp']) {
-      await client.command('Input.dispatchKeyEvent', { type, key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 });
-    }
-    await waitForEvaluation(client, "document.querySelector('.jot-mermaid__viewport').scrollTop > 100", 5_000);
+    writeFileSync(resolve(output, `${name}-original.png`), Buffer.from(shot.data, 'base64'));
   }
+  // The entry is declared last, after the loop that previously occupied its rank.
+  const agentLoop = `flowchart TD
+    Pool{agent 在池中？} -->|否| Normal[保留正常输出]
+    Pool -->|是| Gray{配置灰度？}
+    Gray -->|是| Hit[HitGrayUser]
+    Gray -->|否| Offline[置灰下线]
+    Normal --> More{还有下一个？}
+    Hit --> More
+    Offline --> More
+    More -->|是| Each[遍历每个 agent]
+    More -->|否| Done[完成]
+    Each --> Pool
+    Start[请求接口] --> Infos[拿到 agentInfos] --> Each`;
+  await openDiagram(agentLoop);
+  const nodesByText = await client.evaluate(`Object.fromEntries([...document.querySelectorAll('.jot-mermaid g.node')].map(node=>{
+    const box=node.getBoundingClientRect();return [node.textContent.trim(),{left:box.left,right:box.right,top:box.top,bottom:box.bottom}];
+  }))`);
+  assert(Object.entries(nodesByText).every(([text, box])=>text==='请求接口' || box.top >= nodesByText['请求接口'].top));
+  assert(nodesByText['请求接口'].bottom < nodesByText['拿到 agentInfos'].top &&
+    nodesByText['拿到 agentInfos'].right < nodesByText['遍历每个 agent'].left, 'the two-step prelude feeds the loop in the next column');
+  evidence.push({ case: 'agent-loop', geometry:await geometry(), nodesByText });
+  const loopShot = await client.command('Page.captureScreenshot', {format:'png'});
+  writeFileSync(resolve(output,'agent-loop.png'), Buffer.from(loopShot.data,'base64'));
+  await openDiagram('flowchart TD\n subgraph G[分组]\n A --> B\n end\n B --> B');
+  assert.equal(await client.evaluate("document.querySelectorAll('.jot-mermaid g.cluster').length"), 1, 'subgraphs use the stock ELK renderer');
+  await openDiagram(`flowchart BT\n${chain}`);
+  const upward = await positions();
+  assert(upward.every((p,i)=>i===0 || p.x!==upward[i-1].x || p.y < upward[i-1].y), 'BT reads upwards inside each column');
+
+  // Exit Mermaid source with a real edit. Observe the caret below the diagram
+  // on each animation frame from Mermaid staging through the final CM measure.
+  const editLines = Array.from({length:13}, (_, i) => `N${i} --> N${i+1}`).join('\n');
+  const note = ['# 文档', '前置段落\n\n'.repeat(12), fence+'mermaid', 'flowchart TD', editLines, fence, '', '光标所在段落',
+    ...Array.from({length:45}, (_, i) => '\n后续段落 '+i)].join('\n');
+  await client.evaluate(`(()=>{
+    const v=document.querySelector('.cm-content').cmTile.root.view;
+    v.focus();v.dispatch({changes:{from:0,to:v.state.doc.length,insert:${JSON.stringify(note)}},selection:{anchor:${note.indexOf('N13')+1}},scrollIntoView:true});
+  })()`);
+  await waitForEvaluation(client, "!!document.querySelector('.jot-live-preview-code-scroll')", 15_000);
+  await client.evaluate(`(async()=>{
+    const v=document.querySelector('.cm-content').cmTile.root.view;
+    v.dispatch({effects:v.constructor.scrollIntoView(v.state.selection.main.head,{y:'center'})});
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  })()`);
+  await client.evaluate(`(()=>{
+    const v=document.querySelector('.cm-content').cmTile.root.view;
+    v.dispatch({changes:{from:${note.indexOf('N0')+2},insert:'[新入口]'}});
+    const anchor=v.state.doc.toString().indexOf('光标所在段落')+1;
+    window.caretSamples=[];window.recordCaret=false;
+    const take=()=>{const r=v.coordsAtPos(anchor);
+      if(r) caretSamples.push({y:r.top,scroll:v.scrollDOM.scrollTop,anchor:v.state.selection.main.head,at:performance.now()});
+    };
+    window.stopCaret=()=>{window.recordCaret=false;take();window.caretObserver.disconnect()};
+    const tick=()=>{if(window.recordCaret){take();requestAnimationFrame(tick)}};
+    window.caretObserver=new MutationObserver(records=>{
+      if(!window.recordCaret && records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1 && n.matches('[data-jot-mermaid-stage]')))){
+        window.recordCaret=true;tick();
+      }
+    });
+    caretObserver.observe(document.body,{childList:true});
+    v.focus();v.dispatch({selection:{anchor},scrollIntoView:true});
+  })()`);
+  await waitForEvaluation(client, "window.recordCaret && document.querySelector('.jot-mermaid svg')", 30_000);
+  await client.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))');
+  const caret = await client.evaluate("(()=>{stopCaret();return caretSamples})()");
+  evidence.push({case:'caret-below-edited-diagram', samples:caret});
+  assert(caret.length > 1 && caret.every(sample => sample.anchor === caret[0].anchor));
+  assert(caret.every(sample => Math.abs(sample.y - caret[0].y) <= 1), `caret stays in place during the cold commit: ${JSON.stringify(caret)}`);
+  const themeId = await client.evaluate("document.querySelector('.jot-mermaid svg').id");
+  await client.evaluate("document.querySelector('#theme').click()");
+  await waitForEvaluation(client, `document.querySelector('.jot-mermaid svg')?.id !== ${JSON.stringify(themeId)} && !!document.querySelector('.jot-mermaid svg')`, 30_000);
+  const afterTheme = await client.evaluate("(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;return {y:v.coordsAtPos(v.state.selection.main.head).top,scroll:v.scrollDOM.scrollTop}})()");
+  evidence.push({case:'caret-below-themed-diagram', afterTheme});
+  assert(Math.abs(afterTheme.y - caret.at(-1).y) <= 1 && Math.abs(afterTheme.scroll - caret.at(-1).scroll) <= 1, 'a theme repaint preserves the caret screen position and editor scroll');
   await openDiagram('sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Reply');
   assert.equal(await client.evaluate("document.querySelectorAll('.jot-mermaid .messageText').length"), 2);
   assert.equal(await client.evaluate(`document.querySelector('${toggle}').hidden`), true, 'a small sequence diagram does not need a size toggle');
@@ -332,7 +453,7 @@ try {
   console.log(`Mermaid viewport browser checks passed: ${output}`);
 } catch (error) {
   let state;
-  try { state = await client?.evaluate(`({samples:window.pageSamples,stages:window.stageEvents,calls:window.renderCalls})`); } catch {}
+  try { state = await client?.evaluate(`({samples:window.pageSamples,stages:window.stageEvents,calls:window.renderCalls, selection:document.querySelector('.cm-content')?.cmTile?.root?.view?.state.selection.main.head, html:document.querySelector('.cm-content')?.innerText.slice(0,900), caret:window.caretSamples})`); } catch {}
   writeFileSync(resolve(output, 'report.json'), JSON.stringify({ passed: false, error: String(error.stack ?? error), evidence, state, errors }, null, 2));
   throw error;
 } finally {

@@ -36,7 +36,7 @@ try {
   // worker is still analysing it. Do not request a manual render/settle.
   const wheelPoint=await c.evaluate(`(()=>{const r=view.scrollDOM.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
   for(let index=0;index<3;index++)await c.command('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelPoint,deltaX:0,deltaY:900});
-  await wait(`view.state.doc.length>400000 && document.querySelector('#status').textContent==='正文已确认'`,180000);
+  await wait(`view.state.doc.length>400000 && document.querySelector('#status').dataset.state==='complete'`,180000);
   original=await getSource();
   const bytes=Buffer.byteLength(original,'utf8');
   const count=pattern=>[...original.matchAll(pattern)].length;
@@ -53,7 +53,7 @@ try {
     return position;
   };
   const visible=`n=>{const a=n.getBoundingClientRect(),p=view.scrollDOM.getBoundingClientRect();return a.width>0&&a.height>0&&a.bottom>p.top&&a.top<p.bottom}`;
-  const undo=async()=>{await c.evaluate(`view.focus()`);await key('z',modifier);await wait(`document.querySelector('#status').textContent==='正文已确认'`);assert.equal(await getSource(),original,'one undo restores the exact mixed document')};
+  const undo=async()=>{await c.evaluate(`view.focus()`);await key('z',modifier);await wait(`document.querySelector('#status').dataset.state==='complete'`);assert.equal(await getSource(),original,'one undo restores the exact mixed document')};
 
   if(!process.env.JOT_MIXED_FOLD_ONLY){
   await scrollTo('适用范围：');
@@ -63,7 +63,7 @@ try {
   const quoteCaret=await c.evaluate('view.state.selection.main.head');
   assert(quoteCaret>=original.indexOf('> >>>>适用范围') && quoteCaret<original.indexOf('> >>>>适用范围')+120,'pointer enters the actual nested quote');
   await c.command('Input.insertText',{text:'测'});
-  await wait(`document.querySelector('#status').textContent==='正文已确认'`);
+  await wait(`document.querySelector('#status').dataset.state==='complete'`);
   assert.equal(await getSource(),original.slice(0,quoteCaret)+'测'+original.slice(quoteCaret),'typing changes only the selected quote position');
   await undo();
   await wait(`[...view.contentDOM.querySelectorAll('.cm-line[data-jot-quote-depth="7"]')].some(n=>n.textContent.includes('七层引用'))`,60000);
@@ -103,7 +103,7 @@ try {
   const imeLine=await c.evaluate(`(()=>{const n=[...view.contentDOM.querySelectorAll('.cm-line.jot-live-preview-list-item')].find(n=>n.textContent.includes('首个字可使用中文输入法'));return{text:n?.textContent,marker:n&&getComputedStyle(n,'::before').content}})()`);
   assert(imeLine.text && !imeLine.text.trimStart().startsWith('-') && imeLine.marker && imeLine.marker!=='none',`IME composition keeps one rendered list marker: ${JSON.stringify(imeLine)}`);
   await c.command('Input.insertText',{text:'首'});
-  await wait(`document.querySelector('#status').textContent==='正文已确认'`,60000);
+  await wait(`document.querySelector('#status').dataset.state==='complete'`,60000);
   assert.equal(await getSource(),original.slice(0,imeOffset)+'首'+original.slice(imeOffset),'IME commit updates the intended list position');
   await undo();
   evidence.push({case:'mixed-list-ime-and-undo'});
@@ -112,7 +112,7 @@ try {
   await wait(`[...view.contentDOM.querySelectorAll('.cm-line')].some(n=>n.textContent.includes('待办事项') && n.querySelector('.jot-live-preview-task-checkbox'))`,60000);
   const taskPoint=await c.evaluate(`(()=>{const n=[...view.contentDOM.querySelectorAll('.cm-line')].find(n=>n.textContent.includes('待办事项')).querySelector('.jot-live-preview-task-checkbox'),r=n.getBoundingClientRect();return{x:(r.left+r.right)/2,y:(r.top+r.bottom)/2}})()`);
   await pointer(taskPoint);
-  await wait(`document.querySelector('#status').textContent==='正文已确认' && view.state.doc.toString().includes('- [x] 待办事项')`);
+  await wait(`document.querySelector('#status').dataset.state==='complete' && view.state.doc.toString().includes('- [x] 待办事项')`);
   assert.equal(await getSource(),original.replace('- [ ] 待办事项','- [x] 待办事项'),'the checkbox changes its own source marker');
   await undo();
   evidence.push({case:'mixed-task-toggle-and-undo'});
@@ -125,7 +125,7 @@ try {
   await wait(`!${tableExpression}?.querySelector('[data-jot-table-command="table.delete-column"]')?.disabled`);
   const deletePoint=await c.evaluate(`(()=>{const r=${tableExpression}.querySelector('[data-jot-table-command="table.delete-column"]').getBoundingClientRect();return{x:(r.left+r.right)/2,y:(r.top+r.bottom)/2}})()`);
   await pointer(deletePoint);
-  await wait(`document.querySelector('#status').textContent==='正文已确认' && ${tableExpression}?.getAttribute('aria-colcount')==='2'`,60000);
+  await wait(`document.querySelector('#status').dataset.state==='complete' && ${tableExpression}?.getAttribute('aria-colcount')==='2'`,60000);
   assert.notEqual(await getSource(),original,'deleting a column changes the actual Markdown');
   await undo();
   evidence.push({case:'mixed-table-delete-column-and-undo'});
@@ -159,7 +159,7 @@ try {
   const codeCaret=await c.evaluate('view.state.selection.main.head');
   assert(codeCaret>=codeOffset && codeCaret<original.indexOf('\n',codeOffset),'the pointer enters the intended code row');
   await c.command('Input.insertText',{text:'新'});
-  await wait(`document.querySelector('#status').textContent==='正文已确认'`,60000);
+  await wait(`document.querySelector('#status').dataset.state==='complete'`,60000);
   assert.equal(await getSource(),original.slice(0,codeCaret)+'新'+original.slice(codeCaret),'code editing changes only the intended source position');
   await frame();
   const codeAfter=await c.evaluate(`(()=>{const n=[...view.contentDOM.querySelectorAll('.jot-code-line')].find(n=>n.textContent.includes('const codeLine81'));return n?.getBoundingClientRect().top})()`);
@@ -177,7 +177,7 @@ try {
   await c.evaluate(`view.focus();view.dispatch({selection:{anchor:${longEnd}},scrollIntoView:true})`);
   await wait(`view.state.selection.main.head===${longEnd} && view.visibleRanges.some(r=>r.from<=${longEnd} && ${longEnd}<=r.to)`,60000);
   await c.command('Input.insertText',{text:'末'});
-  await wait(`document.querySelector('#status').textContent==='正文已确认'`,60000);
+  await wait(`document.querySelector('#status').dataset.state==='complete'`,60000);
   assert.equal(await getSource(),original.slice(0,longEnd)+'末'+original.slice(longEnd),'typing at the long line end updates its exact source position');
   await undo();
   evidence.push({case:'long-physical-line',utf16:longLine});
@@ -283,7 +283,7 @@ try {
           view.contentDOM.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
         })()`);
       }
-      await wait(`view.state.doc.length===${payload.length+original.length} && document.querySelector('#status').textContent==='正文已确认'`,5000);
+      await wait(`view.state.doc.length===${payload.length+original.length} && document.querySelector('#status').dataset.state==='complete'`,5000);
       const elapsed = await c.evaluate('performance.now()-insertionStarted');
       assert.equal(await c.evaluate('view.state.selection.main.head'),payload.length,'the caret follows the inserted text');
       assert.equal(await getSource(),payload+original,'the sample and unchanged suffix survive exactly');
@@ -291,7 +291,7 @@ try {
       await wait(`[...view.contentDOM.querySelectorAll('.cm-line.jot-md-heading')].some(line=>line.textContent.trim()==='大文本')`);
       await c.evaluate('view.focus()');
       await key('z',modifier);
-      await wait(`view.state.doc.length===${original.length} && document.querySelector('#status').textContent==='正文已确认'`);
+      await wait(`view.state.doc.length===${original.length} && document.querySelector('#status').dataset.state==='complete'`);
       assert.equal(await getSource(),original,'one undo restores the original document');
       evidence.push({case:kind,elapsedMs:elapsed});
     }

@@ -1,11 +1,20 @@
 import type { MarkdownEditor } from "../../../packages/editor/src/component/index.js";
 import type { EditorOperationTrace } from "../../../packages/editor/src/observability/index.js";
+import { demoMessages, type DemoMessages } from "./i18n.js";
 
-const operationNames = {
-  open: "打开文档",
-  transaction: "提交编辑",
-  analysis: "后台解析",
-  command: "命令",
+type ParseState =
+  | { kind: "none" }
+  | { kind: "pending" }
+  | { kind: "instant" }
+  | { kind: "ms"; value: number }
+  | { kind: "failed"; code: string }
+  | { kind: "cancelled" };
+
+type RecentEntry = {
+  kind: keyof DemoMessages["perfOps"];
+  revision?: number;
+  state: "done" | "pending" | "cancelled" | "failed";
+  error?: string;
 };
 
 export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
@@ -16,13 +25,14 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
   const rows = document.querySelector("#metric-rows")!;
   const rowLabel = rows.parentElement!.querySelector("button")!;
   const heap = document.querySelector("#metric-heap")!;
-  const recent = new Map<string, string>();
+  const recent = new Map<string, RecentEntry>();
   let confirmMs: number | undefined;
   let latestConfirmation = -1;
-  let parseTiming = "—";
+  let parseState: ParseState = { kind: "none" };
   let pendingParse: { revision: number; confirmedAt: number } | undefined;
   let timer: number | undefined;
   let dirty = true;
+  let panelVisible = false;
 
   const cards = document.querySelector<HTMLElement>("#metric-cards")!;
   let activeHint: HTMLButtonElement | undefined;
@@ -65,25 +75,30 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
     if (effect.documentPatch !== undefined) {
       pendingParse = { revision: Number(effect.documentPatch.revision), confirmedAt: performance.now() };
     }
-    const analysis = effect.analysis;
-    if (analysis === undefined || analysis.targetRevision !== editor.session.adapter.revision) return;
+    const current = effect.analysis;
+    if (current === undefined || current.targetRevision !== editor.session.adapter.revision) return;
     // 打开文档只有初始版本。第一笔编辑确认之前，两项编辑耗时都留空。
-    if (!pendingParse || pendingParse.revision !== Number(analysis.targetRevision)) return;
-    if (analysis.state === "pending") {
-      parseTiming = "后台解析中";
+    if (!pendingParse || pendingParse.revision !== Number(current.targetRevision)) return;
+    if (current.state === "pending") {
+      parseState = { kind: "pending" };
       return;
     }
-    if (analysis.state === "failed") {
-      parseTiming = `失败 · ${analysis.failure.code}`;
-    } else if (analysis.state === "cancelled") {
-      parseTiming = "已取消";
+    if (current.state === "failed") {
+      parseState = { kind: "failed", code: current.failure.code };
+    } else if (current.state === "cancelled") {
+      parseState = { kind: "cancelled" };
     } else {
-      parseTiming = effect.documentPatch === undefined
-        ? milliseconds(performance.now() - pendingParse.confirmedAt)
-        : "同次返回";
+      parseState = effect.documentPatch === undefined
+        ? { kind: "ms", value: performance.now() - pendingParse.confirmedAt }
+        : { kind: "instant" };
     }
     pendingParse = undefined;
   });
+  const stopLocale = editor.i18n.subscribe(() => {
+    dirty = true;
+    if (panelVisible) render();
+  });
+
   function accept(operation: EditorOperationTrace): void {
     if (operation.kind === "projection" && !operation.error) return;
     const committed = operation.kind === "transaction" ? lastDocumentStage(operation) : undefined;
@@ -94,34 +109,60 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
     const job = operation.kind === "analysis" ? operation.analysis : undefined;
     if (operation.status === "pending" && job === undefined) return;
     const revision = operation.revision ?? operation.analysis?.targetRevision;
-    const version = revision === undefined ? "" : ` · 第 ${revision} 版`;
-    const state = operation.error ?? (job?.state === "failed" ? job.failure.code
-      : job?.state === "cancelled" ? "已取消" : job?.state === "pending" ? "解析中" : "完成");
-    const name = operation.kind === "projection" ? "视口投影" : operationNames[operation.kind];
+    const state: RecentEntry["state"] = operation.error ? "failed"
+      : job?.state === "failed" ? "failed"
+      : job?.state === "cancelled" ? "cancelled"
+      : job?.state === "pending" ? "pending"
+      : "done";
+    const error = operation.error ?? (job?.state === "failed" ? job.failure.code : undefined);
     const key = job === undefined ? operation.id : `analysis:${job.analysisId}`;
     recent.delete(key);
-    recent.set(key, `${name}${version} · ${state}`);
+    recent.set(key, {
+      kind: operation.kind,
+      ...(revision === undefined ? {} : { revision: Number(revision) }),
+      state,
+      ...(error === undefined ? {} : { error }),
+    });
     if (recent.size > 12) recent.delete(recent.keys().next().value!);
     dirty = true;
   }
 
+  function formatParseState(messages: DemoMessages): string {
+    switch (parseState.kind) {
+      case "none": return "—";
+      case "pending": return messages.perfParsePending;
+      case "instant": return messages.perfParseInstant;
+      case "ms": return milliseconds(parseState.value);
+      case "failed": return messages.perfParseFailed(parseState.code);
+      case "cancelled": return messages.perfParseCancelled;
+    }
+  }
+
+  function formatRecentEntry(entry: RecentEntry, messages: DemoMessages): string {
+    const name = messages.perfOps[entry.kind];
+    const version = entry.revision === undefined ? "" : ` · ${messages.perfRevision(entry.revision)}`;
+    const state = entry.error ?? (entry.state === "failed" ? "Error" : messages.perfStates[entry.state]);
+    return `${name}${version} · ${state}`;
+  }
+
   function render(): void {
+    const messages = demoMessages(editor.i18n.locale);
     confirmation.textContent = milliseconds(confirmMs);
-    analysis.textContent = parseTiming;
+    analysis.textContent = formatParseState(messages);
     const snapshot = editor.livePreview.snapshot;
     plan.textContent = snapshot.enabled && snapshot.projectedNodes > 0 ? milliseconds(snapshot.planDurationMs) : "—";
     const view = editor.input.view;
     const previewOnly = editor.mode === "preview" || editor.mode === "pretext";
-    rowLabel.textContent = previewOnly ? "预览已挂载根块" : "已挂载行 / 全文行";
+    rowLabel.textContent = previewOnly ? messages.perfRowsPreviewLabel : messages.perfRowsLabel;
     rows.textContent = previewOnly
       ? String(root.querySelectorAll(".jot-editor-content > [data-jot-virtual-index]").length)
       : `${view.contentDOM.querySelectorAll(".cm-line").length} / ${view.state.doc.lines.toLocaleString()}`;
     const memory = (performance as Performance & { memory?: { usedJSHeapSize?: number } }).memory?.usedJSHeapSize;
-    heap.textContent = memory === undefined ? "浏览器未提供" : `${(memory / 1048576).toFixed(1)} MiB`;
+    heap.textContent = memory === undefined ? messages.perfHeapUnavailable : `${(memory / 1048576).toFixed(1)} MiB`;
     if (dirty) {
-      const items = Array.from(recent.values()).reverse().map(summary => {
+      const items = Array.from(recent.values()).reverse().map(entry => {
         const item = document.createElement("li");
-        item.textContent = summary;
+        item.textContent = formatRecentEntry(entry, messages);
         return item;
       });
       logs.replaceChildren(...items);
@@ -130,6 +171,7 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
   }
 
   function setVisible(visible: boolean): void {
+    panelVisible = visible;
     window.clearInterval(timer);
     timer = undefined;
     if (!visible) showHint();
@@ -146,6 +188,7 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
       hints.abort();
       unsubscribe();
       unsubscribeAnalysis();
+      stopLocale();
     },
   };
 }

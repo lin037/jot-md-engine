@@ -237,7 +237,7 @@ try{
   // make the physical scroll range far taller than the old estimated range.
   await c.command('Emulation.setDeviceMetricsOverride',{width:1240,height:1057,deviceScaleFactor:2,mobile:false});
   await c.command('Page.navigate',{url:`http://127.0.0.1:${port}/`});
-  await wait(`document.querySelector('#status')?.textContent==='正文已确认' &&
+  await wait(`document.querySelector('#status')?.dataset.state==='complete' &&
     document.querySelector('.cm-content img.jot-image')?.naturalHeight>0 &&
     document.querySelector('.jot-table-grid-body .jot-table-row')!==null`);
   const demoSnapshot=()=>c.evaluate(`(()=>{
