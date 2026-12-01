@@ -1,3 +1,4 @@
+import { adaptiveFlowchart, anyWidth, fitsLayout, mermaidStages, type LayoutWidthRange } from "./mermaid/layout.js";
 import { editorI18nAt } from "../core/i18n.js";
 import type { MarkdownEditorPlugin } from "./registry.js";
 
@@ -11,7 +12,7 @@ export interface MermaidLibrary {
     readonly maxEdges: number;
     readonly theme: MermaidTheme;
     readonly themeVariables?: MermaidThemeVariables;
-    readonly layout?: "elk";
+    readonly layout?: "elk" | typeof adaptiveFlowchart;
     readonly flowchart?: {
       readonly nodeSpacing: number;
       readonly rankSpacing: number;
@@ -29,7 +30,7 @@ export interface MermaidPluginOptions {
   readonly load: () => Promise<{ readonly default: MermaidLibrary } | MermaidLibrary>;
   readonly enabled?: boolean;
   /** Default layout for flowcharts. The loader must register ELK when enabled. */
-  readonly flowchartLayout?: "elk";
+  readonly flowchartLayout?: "elk" | typeof adaptiveFlowchart;
   readonly maxSourceLength?: number;
   /** Defaults to the current editor text color; may be supplied explicitly. */
   readonly theme?: MermaidTheme | ((element: HTMLElement) => MermaidTheme);
@@ -42,6 +43,13 @@ export interface MermaidPluginOptions {
 }
 
 export type MermaidTheme = "default" | "dark" | "forest" | "neutral" | "base";
+interface CachedDiagram {
+  readonly key: string;
+  readonly svg: string;
+  readonly range: LayoutWidthRange;
+  readonly bytes: number;
+}
+
 type MermaidThemeVariables = Readonly<Record<string, string | number | boolean>>;
 
 let nextDiagramId = 0;
@@ -54,7 +62,7 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
   const maxSourceLength = options.maxSourceLength ?? 50_000;
   const cacheMaxEntries = cacheLimit(options.cacheMaxEntries, 64, "cacheMaxEntries");
   const cacheMaxBytes = cacheLimit(options.cacheMaxBytes, 4 * 1024 * 1024, "cacheMaxBytes");
-  const caches = new WeakMap<object, { entries: Map<string, { svg: string; bytes: number }>; bytes: number }>();
+  const caches = new WeakMap<object, { entries: Map<string, CachedDiagram>; bytes: number }>();
   let loading: Promise<MermaidLibrary> | undefined;
   const library = (): Promise<MermaidLibrary> => {
     if (loading === undefined) {
@@ -70,7 +78,7 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
       languages: ["mermaid"],
       maxSourceLength,
       rerenderOnLayout: true,
-      render({ source, document, element: host, signal, nodeId, cacheScope }) {
+      render({ source, document, element: host, signal, nodeId, cacheScope, invalidateLayout }) {
         const theme = typeof options.theme === "function" ? options.theme(host) :
           options.theme ?? inferTheme(host);
         const themeVariables = typeof options.themeVariables === "function" ? options.themeVariables(host) :
@@ -78,15 +86,26 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
         // Each runtime and node owns its own SVG IDs. Sharing markup across
         // different nodes or editors would create duplicate DOM references.
         const key = JSON.stringify([nodeId, theme, themeVariables, source]);
-        const readCache = (): string | undefined => {
-          const entries = caches.get(cacheScope)?.entries;
-          const cached = entries?.get(key);
-          if (cached === undefined || entries === undefined) return undefined;
-          entries.delete(key);
-          entries.set(key, cached);
-          return cached.svg;
+        const contentWidth = () => {
+          const visible = host.querySelector<HTMLElement>(".jot-mermaid__viewport")?.clientWidth;
+          if (visible) return visible;
+          if (!host.clientWidth) return document.documentElement.clientWidth;
+          const style = document.defaultView?.getComputedStyle(host);
+          return host.clientWidth - (parseFloat(style?.paddingLeft ?? "") || 0) - (parseFloat(style?.paddingRight ?? "") || 0);
         };
-        const saveCache = (svg: string): void => {
+        const readCache = () => {
+          const entries = caches.get(cacheScope)?.entries;
+          if (!entries) return undefined;
+          const width = contentWidth();
+          for (const [variant, cached] of entries) {
+            if (cached.key !== key || !fitsLayout(width, cached.range)) continue;
+            entries.delete(variant);
+            entries.set(variant, cached);
+            return cached;
+          }
+          return undefined;
+        };
+        const saveCache = (svg: string, range: LayoutWidthRange): void => {
           const bytes = (key.length + svg.length) * 2;
           if (cacheMaxEntries === 0 || cacheMaxBytes === 0 || bytes > cacheMaxBytes) return;
           let cache = caches.get(cacheScope);
@@ -94,10 +113,11 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
             cache = { entries: new Map(), bytes: 0 };
             caches.set(cacheScope, cache);
           }
-          const previous = cache.entries.get(key);
+          const variant = JSON.stringify([key, range.min, range.max]);
+          const previous = cache.entries.get(variant);
           if (previous !== undefined) cache.bytes -= previous.bytes;
-          cache.entries.delete(key);
-          cache.entries.set(key, { svg, bytes });
+          cache.entries.delete(variant);
+          cache.entries.set(variant, { key, svg, range, bytes });
           cache.bytes += bytes;
           while (cache.entries.size > cacheMaxEntries || cache.bytes > cacheMaxBytes) {
             const oldest = cache.entries.keys().next().value as string | undefined;
@@ -106,7 +126,8 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
             cache.entries.delete(oldest);
           }
         };
-        const makeElement = (svg: string) => createDiagram(host, svg, theme, signal);
+        const makeElement = ({ svg, range }: { svg: string; range: LayoutWidthRange }) =>
+          createDiagram(host, svg, theme, signal, contentWidth(), range, invalidateLayout);
         const cached = readCache();
         if (cached !== undefined) return makeElement(cached);
 
@@ -133,11 +154,11 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
               mermaid.initialize(config);
               initializedLibraries.add(mermaid);
             }
-            const type = options.flowchartLayout === "elk" ? mermaid.detectType?.(source) : undefined;
-            if (type === "flowchart" || type?.startsWith("flowchart-")) {
+            const type = options.flowchartLayout ? mermaid.detectType?.(source) : undefined;
+            if (options.flowchartLayout && (type === "flowchart" || type?.startsWith("flowchart-"))) {
               mermaid.initialize({
                 ...config,
-                layout: "elk",
+                layout: options.flowchartLayout,
                 flowchart: { nodeSpacing: 26, rankSpacing: 30, padding: 10, wrappingWidth: 215 },
                 elk: { mergeEdges: false, considerModelOrder: "NONE" },
               });
@@ -149,19 +170,23 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
             const staging = document.createElement("div");
             staging.setAttribute("data-jot-mermaid-stage", "");
             staging.setAttribute("aria-hidden", "true");
-            const width = Math.max(1, host.getBoundingClientRect().width || document.documentElement.clientWidth);
+            const width = Math.max(1, contentWidth());
             staging.style.cssText = `position:fixed;top:0;left:0;width:${width}px;height:0;overflow:hidden;visibility:hidden;pointer-events:none;z-index:-1`;
             (document.body ?? document.documentElement).append(staging);
+            const stage = { width, signal, range: anyWidth };
+            const id = `jot-mermaid-${++nextDiagramId}`;
+            mermaidStages.set(id, stage);
             let result: { readonly svg: string };
             try {
-              result = await mermaid.render(`jot-mermaid-${++nextDiagramId}`, source, staging);
+              result = await mermaid.render(id, source, staging);
             } finally {
+              mermaidStages.delete(id);
               staging.remove();
             }
-            const element = makeElement(result.svg);
-            saveCache(result.svg);
-            if (signal.aborted) throw new DOMException("Diagram render cancelled", "AbortError");
-            return element;
+            // A completed SVG also serves a newer, queued request for this node.
+            saveCache(result.svg, stage.range);
+            signal.throwIfAborted();
+            return makeElement({ svg: result.svg, range: stage.range });
           });
           renderTails.set(mermaid, task.then(() => undefined, () => undefined));
           return task;
@@ -171,7 +196,8 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
   };
 }
 
-function createDiagram(host: HTMLElement, svg: string, theme: MermaidTheme, signal: AbortSignal): HTMLElement {
+function createDiagram(host: HTMLElement, svg: string, theme: MermaidTheme, signal: AbortSignal,
+  initialWidth: number, range: LayoutWidthRange, invalidateLayout?: () => void): HTMLElement {
   const { ownerDocument: document } = host;
   const figure = document.createElement("div");
   figure.className = "jot-mermaid";
@@ -197,39 +223,33 @@ function createDiagram(host: HTMLElement, svg: string, theme: MermaidTheme, sign
   figure.prepend(toggle);
 
   const i18n = editorI18nAt(host);
-  let detail = false;
-  const toggleLabel = () => i18n.t(detail ? "Back to overview" : "View at original size");
+  let overview = false;
+  const toggleLabel = () => i18n.t(overview ? "Back to diagram" : "Show overview");
   i18n.bind(toggle, "textContent", toggleLabel);
-  i18n.bind(viewport, "aria-label", "Diagram detail");
-  const updateToggle = () => {
-    toggle.hidden = !detail && diagram.getBoundingClientRect().width >= width - 1;
+  const updateViewport = (available: number) => {
+    if (!available) return;
+    const fittedHeight = height * Math.min(1, available / width);
+    toggle.hidden = !overview && fittedHeight <= (document.defaultView?.innerHeight ?? Infinity);
   };
-  figure.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    // Leave native controls and scrolling to the browser, avoiding the editor keymap.
-    if (event.target === toggle ? event.key === "Enter" || event.key === " " :
-      detail && /^(?:Arrow(?:Up|Down|Left|Right)|PageUp|PageDown|Home|End| )$/u.test(event.key)) event.stopPropagation();
+  toggle.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") event.stopPropagation();
   });
   toggle.addEventListener("click", () => {
-    detail = !detail;
-    figure.toggleAttribute("data-jot-mermaid-detail", detail);
-    viewport.toggleAttribute("data-jot-interaction", detail);
-    if (detail) {
-      viewport.tabIndex = 0;
-      viewport.setAttribute("role", "region");
-    } else {
-      viewport.removeAttribute("tabindex");
-      viewport.removeAttribute("role");
-      viewport.scrollTo(0, 0);
-    }
+    overview = !overview;
+    figure.toggleAttribute("data-jot-mermaid-overview", overview);
     toggle.textContent = toggleLabel();
-    updateToggle();
+    updateViewport(viewport.clientWidth);
   });
-
+  // Include the toggle in the initial block height before it enters the document.
+  updateViewport(initialWidth);
   const Observer = document.defaultView?.ResizeObserver;
   if (Observer) {
-    const observer = new Observer(updateToggle);
-    observer.observe(diagram);
+    const observer = new Observer(() => {
+      const width = viewport.clientWidth;
+      if (width && !fitsLayout(width, range) && invalidateLayout && !signal.aborted) invalidateLayout();
+      else updateViewport(width);
+    });
+    observer.observe(viewport);
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   } else {
     toggle.hidden = false;

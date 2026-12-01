@@ -132,9 +132,9 @@ export const EDITOR_SURFACE_CSS = `
 .jot-plugin-block__status{font-size:.85em;opacity:.72;text-align:start}
 .jot-plugin-block__source{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
 .jot-mermaid{--jot-mermaid-preview-height:min(48vh,440px)}
-.jot-mermaid__viewport>svg{display:block;margin-inline:auto;height:auto;width:min(100%,var(--jot-mermaid-width,100%),var(--jot-mermaid-preview-width,100%))}
-.jot-mermaid[data-jot-mermaid-detail] .jot-mermaid__viewport{max-height:min(65vh,640px);overflow:auto;overscroll-behavior-x:contain}
-.jot-mermaid[data-jot-mermaid-detail] .jot-mermaid__viewport>svg{width:var(--jot-mermaid-width);max-width:none}
+.jot-mermaid__viewport{overflow:clip}
+.jot-mermaid__viewport>svg{display:block;margin-inline:auto;height:auto;width:min(100%,var(--jot-mermaid-width,100%));max-width:100%}
+.jot-mermaid[data-jot-mermaid-overview] .jot-mermaid__viewport>svg{width:min(100%,var(--jot-mermaid-width,100%),var(--jot-mermaid-preview-width,100%))}
 .jot-mermaid__toggle{margin-inline:auto 0;margin-block:0 .25em;padding:.15em .45em;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:.25em;background:transparent;color:inherit;font:inherit;font-size:.8em;cursor:pointer}
 .jot-mermaid__toggle:not([hidden]){display:block}
 .jot-mermaid__toggle:hover{background:color-mix(in srgb,currentColor 8%,transparent)}

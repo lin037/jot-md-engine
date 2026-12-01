@@ -83,11 +83,17 @@ export class PluginCodeBlock implements RenderComponent {
         signal: abort.signal,
         nodeId: this.#node.id,
         cacheScope: this.#runtime,
+        invalidateLayout: () => { if (!abort.signal.aborted) this.invalidateLayout(); },
       });
       if (result !== null && typeof result === "object" && "then" in result) {
         if (preserve) this.#host.setAttribute("aria-busy", "true");
         else this.#fallback(source, "正在渲染图表…");
-        void Promise.resolve(result).then(commit).catch(fail);
+        void Promise.resolve(result).then(rendered => {
+          if (abort.signal.aborted) return;
+          const anchoredCommit = this.#runtime.options.commitAsyncBlock;
+          if (anchoredCommit) anchoredCommit(Number(this.#node.sourceRange.to), () => commit(rendered));
+          else commit(rendered);
+        }).catch(fail);
       } else commit(result as Node);
     } catch (error) {
       fail(error);

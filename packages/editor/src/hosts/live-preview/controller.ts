@@ -97,6 +97,7 @@ import {
   captureLivePreviewViewport,
   restoreLivePreviewViewport,
   preserveLivePreviewViewport,
+  preserveVisibleCaret,
   revealLivePreviewTableCaret,
 } from "./viewport.js";
 import {
@@ -893,6 +894,7 @@ export class LivePreviewController {
     this.#renderRuntime = new RenderRuntime({
       root: view.dom,
       scrollElement: view.scrollDOM,
+      commitAsyncBlock: (end, commit) => preserveVisibleCaret(view, end, commit),
       session: this.#options.session,
       ...(this.#options.pluginRegistry === undefined ? {} : { pluginRegistry: this.#options.pluginRegistry }),
       overscanPixels: 640,

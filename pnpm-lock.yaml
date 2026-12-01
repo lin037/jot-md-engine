@@ -20,6 +20,9 @@ importers:
       '@mermaid-js/layout-elk':
         specifier: 0.2.3
         version: 0.2.3(mermaid@11.17.2)
+      elkjs:
+        specifier: ^0.9.3
+        version: 0.9.3
       katex:
         specifier: ^0.18.1
         version: 0.18.3
@@ -53,6 +56,16 @@ importers:
       katex:
         specifier: ^0.18.1
         version: 0.18.3
+    devDependencies:
+      '@mermaid-js/layout-elk':
+        specifier: 0.2.3
+        version: 0.2.3(mermaid@11.17.2)
+      elkjs:
+        specifier: 0.9.3
+        version: 0.9.3
+      mermaid:
+        specifier: 11.17.2
+        version: 11.17.2
 
   packages/editor-protocol: {}
 

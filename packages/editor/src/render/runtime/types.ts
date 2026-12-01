@@ -21,6 +21,8 @@ export interface RenderRuntimeOptions {
   readonly scrollElement?: HTMLElement;
   readonly session: EditorDocumentSession;
   readonly pluginRegistry?: EditorPluginRegistry;
+  /** Let an editing host anchor a visible caret while an async block settles. */
+  readonly commitAsyncBlock?: (sourceEnd: number, commit: () => void) => void;
   readonly overscanPixels?: number;
   readonly estimatedLineHeight?: number;
   readonly estimatedRowHeight?: number;

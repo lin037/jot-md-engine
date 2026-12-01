@@ -163,6 +163,8 @@ export const chinesePhrases: Readonly<Record<string, string>> = {
   "Folded section": "已折叠的章节",
   "Rendering diagram…": "正在渲染图表…",
   "View at original size": "查看原尺寸",
+  "Back to diagram": "返回图表",
+  "Show overview": "查看总览",
   "Back to overview": "返回总览",
   "Diagram detail": "图表详情",
   "Could not render diagram. Showing source.": "图表无法渲染，显示源码",
