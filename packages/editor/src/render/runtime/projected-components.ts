@@ -5,9 +5,12 @@ import type {
 } from "@jot-md/editor-protocol";
 import { DomVirtualList } from "../../core/virtual/dom-virtual-list.js";
 import { tolerateStaleProjection } from "../../components/common/render-utils.js";
+import { highlightSource, requestSourceTokens, type SourceToken } from "../../components/source-highlight/index.js";
+import { clearSourceTokens, paintSourceTokens } from "../../components/source-highlight/dom.js";
 import type { RenderComponent, RenderRuntime } from "./dom-runtime.js";
 
 const MAX_EAGER_INLINE_CHILDREN = 512;
+const MAX_RENDERED_MATH_LINES = 128;
 
 /** 延迟加载普通 inline/semantic 子树，并在同一 DOM 外壳内协调子节点。 */
 export class InlineChildren implements RenderComponent {
@@ -164,6 +167,10 @@ export class ProjectedLines implements RenderComponent {
   #disposed = false;
   #loadEpoch = 0;
 
+  #highlight: AbortController | undefined;
+  #tokens: readonly SourceToken[] | undefined;
+  #tokenStart = 0;
+
   constructor(node: RenderNode, host: HTMLElement, runtime: RenderRuntime) {
     this.#runtime = runtime;
     this.#host = host;
@@ -198,27 +205,57 @@ export class ProjectedLines implements RenderComponent {
           element.classList.add("jot-code-line");
           element.dataset["jotLineNumber"] = String(index + 1);
         }
+        this.#paintLine(element, item);
         return element;
       },
       updateItem: (element, item, index) => {
         runtime.updateProjectedSourceLine(element, item);
+        this.#paintLine(element, item);
         if (node.kind === "fenced-code") element.dataset["jotLineNumber"] = String(index + 1);
       },
       disposeElement: (element) => runtime.disposeSubtree(element),
       onError: runtime.options.onError,
     });
+    this.#loadHighlight();
     void this.#reloadCount();
   }
 
   update(node: RenderNode): void {
-    if (
-      node.contentVersion === this.#node.contentVersion &&
-      node.childCount === this.#node.childCount
-    ) {
-      return;
-    }
+    const previous = this.#node;
     this.#node = node;
-    void this.#reloadCount();
+    if (node.contentVersion !== previous.contentVersion ||
+        node.sourceRange.from !== previous.sourceRange.from ||
+        node.sourceRange.to !== previous.sourceRange.to) this.#loadHighlight();
+    if (node.contentVersion !== previous.contentVersion || node.childCount !== previous.childCount) {
+      void this.#reloadCount();
+    }
+  }
+
+  #paintLine(element: HTMLElement, line: RenderNode): void {
+    if (this.#tokens) paintSourceTokens(element, element.textContent ?? "", this.#tokens,
+      Number(line.sourceRange.from) - this.#tokenStart);
+    else clearSourceTokens(element);
+  }
+
+  #loadHighlight(): void {
+    this.#highlight?.abort();
+    this.#tokens = undefined;
+    this.#list.forEachMounted(element => clearSourceTokens(element));
+    if (this.#node.kind === "math-block" && this.#node.childCount <= MAX_RENDERED_MATH_LINES) return;
+    const block = highlightSource(this.#node);
+    if (!block) return;
+    const controller = new AbortController();
+    this.#highlight = controller;
+    const source = this.#runtime.options.session.adapter.text.text.slice(block.from, block.to);
+    void requestSourceTokens(block, source, controller.signal, this.#host.ownerDocument.defaultView).then(tokens => {
+      if (controller.signal.aborted || !tokens) return;
+      this.#tokens = tokens;
+      this.#tokenStart = block.from;
+      this.#list.forEachMounted((element, line) => {
+        this.#runtime.updateProjectedSourceLine(element, line);
+        this.#paintLine(element, line);
+      });
+    });
   }
 
   #reloadCount(): Promise<void> {
@@ -239,7 +276,7 @@ export class ProjectedLines implements RenderComponent {
         if (node.kind === "fenced-code") {
           this.#host.style.setProperty("--jot-code-number-width", `${Math.max(4, String(Math.max(1, total)).length)}ch`);
         }
-        if (node.kind === "math-block" && total <= 128) {
+        if (node.kind === "math-block" && total <= MAX_RENDERED_MATH_LINES) {
           this.#list.dispose();
           this.#host.replaceChildren(this.#runtime.renderMathBlock(node));
           return;
@@ -253,6 +290,7 @@ export class ProjectedLines implements RenderComponent {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#loadEpoch += 1;
+    this.#highlight?.abort();
     this.#list.dispose();
   }
 }

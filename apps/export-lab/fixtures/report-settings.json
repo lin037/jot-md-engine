@@ -1,0 +1,15 @@
+{
+  "paper": "A4",
+  "columns": 2,
+  "gutter": 8,
+  "margins": {
+    "top": 16,
+    "right": 18,
+    "bottom": 17,
+    "left": 18
+  },
+  "fontSize": 10.5,
+  "pageBreakBefore": [
+    96
+  ]
+}

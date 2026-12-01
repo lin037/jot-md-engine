@@ -44,7 +44,7 @@ fn parse_range(
     ids: &mut NodeIdAllocator,
 ) -> Result<ParsedInline, ParseError> {
     let source = input.text();
-    let atoms = atom::scan(source, range.clone(), input.table_cell);
+    let atoms = atom::scan(source, range.clone(), input.table_cell, input.html_inline);
     let mut delimiters = scan_delimiters(source, &range, &atoms);
     let mut matches = resolve_delimiters(&mut delimiters);
     matches.sort_unstable_by_key(|matched| {
@@ -340,6 +340,17 @@ fn append_atom(
             Vec::new(),
             Vec::new(),
         ),
+        AtomKind::HtmlBreak => (NodeKind::InlineBreak, Vec::new(), Vec::new()),
+        AtomKind::HtmlImage(image) => (
+            NodeKind::Image {
+                destination: image.destination.clone(),
+                title: image.title.clone(),
+                alt: image.alt.clone(),
+                presentation: Some(Box::new(image.presentation.clone())),
+            },
+            Vec::new(),
+            Vec::new(),
+        ),
         AtomKind::Code { content } => (
             NodeKind::InlineCode {
                 content_range: input.text_range(content.clone())?,
@@ -384,6 +395,7 @@ fn append_atom(
                     destination: destination.clone(),
                     title: title.clone(),
                     alt: atom::unescape_punctuation(&input.text()[label.clone()]),
+                    presentation: None,
                 }
             } else {
                 NodeKind::Link {

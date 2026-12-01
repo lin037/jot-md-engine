@@ -32,6 +32,7 @@ export interface TablePreviewHost {
     /** 从宿主的唯一 selection 模型解析当前表格的 command anchor。 */
     readonly resolveSelectionAnchor?: (fallback: number, tableRange: TextRange) => number;
     /** 读取唯一 source selection，用于绘制非交互性的 table visual caret。 */
+    readonly renderTableLinkSource?: () => boolean;
     readonly resolveSelection?: (tableRange: TextRange) => EditorSelection | undefined;
     readonly onError?: (error: unknown) => void;
   };

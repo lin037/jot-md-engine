@@ -3,7 +3,8 @@
 </p>
 <h1 align="center">Jot Markdown Engine</h1>
 <p align="center">
-  可以嵌入网页的 Markdown 编辑器。支持在预览里编辑正文、操作表格和浏览长文档。
+  框架无关的浏览器 Markdown 编辑器组件，由 CodeMirror 6 与 Rust/WebAssembly 驱动。<br>
+  主线程即时输入、Web Worker 增量解析、按视口虚拟渲染，轻松应对兆字节级长文档。
 </p>
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -22,32 +23,86 @@
   <a href="https://wasm-bindgen.github.io/wasm-bindgen/"><img src="https://img.shields.io/badge/WebAssembly-654FF0?logo=webassembly&amp;logoColor=white" alt="WebAssembly"></a>
 </p>
 
-## 可以用它做什么
+## 核心特性
 
-- 直接在预览里编辑 Markdown，也可以切到源码、双栏对照或只读预览。
-- 勾选任务、编辑表格、折叠章节，用大纲跳到想看的标题。
-- 编辑长文档时，页面只渲染视口附近的内容，Markdown 在 Worker 里解析。
-- 按需要调整快捷键、颜色和界面语言。
+- **五种编辑与预览模式**：支持在 `live-preview`（单栏即时预览与原位编辑）、`split`（默认，左源码右预览对照）、`source`（纯源码）、`preview`（只读虚拟预览）和 `pretext`（排版尺寸诊断视图）之间无缝切换。
+- **富文本与表格交互**：支持标准 Markdown 与 GFM 表格（单元格原位编辑、行列增删、拖拽调宽）、可点击任务复选框、删除线、KaTeX 数学公式（`@jot-md/editor/math/lazy`）、Mermaid 图表（`@jot-md/editor/mermaid`）以及可选的行内 `<br>` / `<img>` 标签。
+- **专为大文档打造**：主线程由 CodeMirror 6 接管输入、输入法组词（IME）、选区与撤销重做；Web Worker 内的 Rust/Wasm 引擎负责增量语法解析，并只向 DOM 挂载屏幕可见区域的内容。
+- **模块化工作台能力**：提供可按需开启的内置工具栏（`@jot-md/editor/toolbar`）、虚拟化大纲（`@jot-md/editor/outline`）、标题折叠（`@jot-md/editor/heading-fold`）、命令面板（`Ctrl+Shift+P`）与快捷键设置界面。
+- **框架无关与多语言**：可挂载到任何 DOM 容器（适用于原生 JS/TS、React、Vue、Electron 或 Tauri）。内置中/英文界面，并支持通过 `translations` 扩展其他语言。
 
 ## 快速开始
+
+### 1. 安装依赖
 
 ```sh
 npm install @jot-md/editor
 ```
 
+### 2. 创建 Web Worker 入口（`src/editor.worker.ts`）
+
+`@jot-md/editor` 在独立 Web Worker 中运行 Rust/Wasm 解析引擎。打包工具需支持 ES Module Worker 与 `.wasm` 资源（使用 Vite 时配置 `worker: { format: "es" }`）：
+
 ```ts
-import { MarkdownEditor } from "@jot-md/editor";
+import { bootstrapEditorWorker } from "@jot-md/editor/worker";
+
+void bootstrapEditorWorker({
+  endpoint: self,
+  loadWasm: () => import("@jot-md/editor/wasm"),
+});
 ```
 
-[组件接入指南](docs/zh-CN/guides/package.md#快速开始vite--typescript)里有完整的 Vite 示例，从创建 Worker 到挂载编辑器都可以照着做。
+### 3. 挂载编辑器
 
-桌面 Markdown 编辑器 [Jotiva](https://github.com/lin037/jotiva) 使用了这个组件。想看实际项目怎么接入，可以直接读它的[编辑器接入代码](https://github.com/lin037/jotiva/blob/main/src/editor/note-editor.ts)。
+宿主容器必须有明确的高度（编辑器内部自行管理虚拟滚动），组件卸载时请同步释放 `editor` 和 `worker`：
+
+```ts
+import { MarkdownEditor, type MarkdownEditorOptions } from "@jot-md/editor";
+
+type DocumentId = MarkdownEditorOptions["session"]["documentId"];
+
+const worker = new Worker(new URL("./editor.worker.ts", import.meta.url), {
+  type: "module",
+});
+
+const editor = new MarkdownEditor({
+  root: document.querySelector<HTMLElement>("#editor")!, // 例如 style="height: 80vh"
+  mode: "live-preview",
+  session: {
+    endpoint: worker,
+    documentId: "note" as DocumentId,
+    generation: 1,
+    source: "# 我的笔记\n\n从这里开始。\n",
+    syntaxProfile: {
+      id: "default",
+      version: 1,
+      // 启用标准 CommonMark 围栏语言写法（如 ```ts）
+      enabledExtensions: [{ id: "commonmark-fence-language", version: "1.0.0" }],
+    },
+  },
+  onError: console.error,
+});
+
+await editor.open();
+
+// 安全保存：等待后台 Worker 确认输入后读取确认文本
+await editor.input.settled();
+const markdown = editor.confirmedValue;
+```
+
+> **语法提示**：默认情况下，反引号代码块要求语言名前保留空格（如 ```` ``` ts ````）。如果你的文档采用常见的 ```` ```ts ```` 写法，请在 `enabledExtensions` 中启用上例所示的 `commonmark-fence-language`。详见 [Markdown 方言说明](docs/zh-CN/guides/markdown.md)。
+
+完整接入示例（KaTeX、Mermaid、工具栏、大纲、React/SPA 生命周期、样式定制与常见问题排查）请参阅 **[组件接入指南](docs/zh-CN/guides/package.md#快速开始vite--typescript)**。
+
+## 实际应用案例
+
+桌面 Markdown 笔记应用 [Jotiva](https://github.com/lin037/jotiva) 在生产环境中集成了 `@jot-md/editor`。可直接参考它的[编辑器接入代码](https://github.com/lin037/jotiva/blob/main/src/editor/note-editor.ts)。
 
 [![Jotiva 的 macOS 编辑界面，展示多款主题和窗口便签](docs/assets/jotiva-macos-themes.webp)](https://github.com/lin037/jotiva)
 
-## 架构概览
+## 工作原理
 
-Jot 将前端即时交互与底层文档解析、视口虚拟布局清晰解耦：
+Jot 通过将交互、解析与渲染拆分为三层职责，在兆字节级长文档下依然保持流畅输入：
 
 ```mermaid
 flowchart LR
@@ -69,10 +124,11 @@ flowchart LR
     Session <-->|带版本号的通信协议 v1| Engine
 ```
 
-- **乐观更新与修订校验**：编辑内容会立即在 CodeMirror 中显示，并附带基准修订号批量发送至 Worker。后台若返回过期修订号的解析或投影结果，主线程会自动丢弃，确保视图与当前文本一致。
-- **按视口按需投影**：Worker 仅序列化当前可见窗口（及按需展开的表格、代码块或引用片段）所需的渲染节点，即使打开数兆字节的长文档，内存与 DOM 节点数依然可控。
+1. **输入零等待**：按键、输入法选词（IME）与撤销重做全部在主线程 CodeMirror 6 中即时响应，不等待语法解析完成。
+2. **基于修订号的异步确认**：编辑改动会附带基准版本号（`baseRevision`）批量发往 Worker 中的 Rust/Wasm 引擎；旧版本迟到的解析或投影响应会被自动丢弃，保证状态一致性。
+3. **按视口按需渲染**：只拉取当前屏幕可见区域附近的渲染节点并挂载 DOM，屏外内容通过离屏排版估算保留准确的滚动高度。
 
-更多实现细节见 [编辑管线](docs/zh-CN/architecture/editing-pipeline.md)、[通信协议](docs/zh-CN/architecture/protocol.md) 与 [虚拟布局](docs/zh-CN/architecture/virtual-layout.md)。
+深入原理请看 [编辑管线](docs/zh-CN/architecture/editing-pipeline.md)、[通信协议](docs/zh-CN/architecture/protocol.md) 与 [虚拟布局](docs/zh-CN/architecture/virtual-layout.md)。
 
 ## 浏览器性能基准
 
@@ -107,7 +163,7 @@ flowchart LR
 
 | 主题 | 文档入口 |
 | --- | --- |
-| 组件 API、插件、国际化与打包 | [组件接入指南](docs/zh-CN/guides/package.md) |
+| 安装、API、插件、国际化与打包 | [组件接入指南](docs/zh-CN/guides/package.md) |
 | 编辑模式、快捷键、表格、大纲与保存 | [编辑器配置与交互](docs/zh-CN/guides/editor.md) |
 | 支持的 Markdown 语法与扩展规则 | [Markdown 方言说明](docs/zh-CN/guides/markdown.md) |
 | CSS 变量、排版指标与样式定制 | [主题与布局定制](docs/zh-CN/guides/theming.md) |

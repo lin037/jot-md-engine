@@ -3,6 +3,7 @@ use editor_protocol::SyntaxProfile;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledSyntaxProfile {
     unspaced_fence_language: bool,
+    html_inline: bool,
 }
 
 impl CompiledSyntaxProfile {
@@ -12,8 +13,16 @@ impl CompiledSyntaxProfile {
             extension.id == "commonmark-fence-language" && extension.version == "1.0.0"
         });
         Self {
+            html_inline: source
+                .enabled_extensions
+                .iter()
+                .any(|ext| ext.id == "html-inline" && ext.version == "1.0.0"),
             unspaced_fence_language,
         }
+    }
+
+    pub(crate) fn html_inline(&self) -> bool {
+        self.html_inline
     }
 
     pub(crate) fn unspaced_fence_language(&self) -> bool {

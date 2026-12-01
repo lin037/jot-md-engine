@@ -30,6 +30,8 @@ export interface PluginCodeBlockRenderer {
     readonly nodeId: string;
     /** Opaque identity of this host, for bounded per-host caches. */
     readonly cacheScope: object;
+    /** Refresh this mounted block when its renderer outgrows its current layout. */
+    readonly invalidateLayout?: () => void;
   }) => Node | Promise<Node>;
 }
 

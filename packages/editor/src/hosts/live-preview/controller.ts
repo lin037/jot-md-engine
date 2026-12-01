@@ -3,11 +3,11 @@ import { selectionMatchesSearchQuery } from "../shared/search-engine.js";
 import type { ProjectionSlice, RenderNode, Revision, Utf16Offset } from "@jot-md/editor-protocol";
 import { countColumn, EditorSelection, Text, Transaction, type ChangeSpec, type EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
 import { deleteMarkupBackward, insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
-import { getIndentUnit, indentString, indentUnit } from "@codemirror/language";
+import { getIndentUnit, indentString, indentUnit, syntaxTree } from "@codemirror/language";
 import { movedOrderedListNumber, orderedListLine, resolveListEnter, type OrderedListLine } from "../../components/list-commands.js";
 import { getSearchQuery, searchPanelOpen } from "@codemirror/search";
 import { readDomSourceRange } from "../../components/common/dom-position.js";
-import { activateRenderedLink, numberAttribute } from "../../components/common/dom-renderer.js";
+import { linkModifier, numberAttribute, openLinkInBrowser, sanitizeUrl } from "../../components/common/dom-renderer.js";
 import {
   BlockType,
   EditorView,
@@ -97,6 +97,7 @@ import {
   captureLivePreviewViewport,
   restoreLivePreviewViewport,
   preserveLivePreviewViewport,
+  preserveVisibleCaret,
   revealLivePreviewTableCaret,
 } from "./viewport.js";
 import {
@@ -317,7 +318,7 @@ export class LivePreviewController {
       !this.#enabled || !this.#opened || this.#disposed ||
       ("button" in event && Number((event as MouseEvent).button) !== 0)
     ) return;
-    if ((event.target as Element | null)?.closest?.("a[href]") != null) return;
+    if (this.#view !== undefined && this.#pointerLink(this.#view, event as MouseEvent) !== undefined) return;
     // A pointer can move the user's intent away from the in-progress marker
     // sequence. A later source edit must not reuse the previous local proof.
     this.#pendingBlankMarkers = undefined;
@@ -340,9 +341,8 @@ export class LivePreviewController {
   };
   readonly #onContentMouseDown = (event: MouseEvent): void => {
     if (!this.#enabled || !this.#opened || this.#disposed || this.#view === undefined) return;
-    if ((event.target as Element | null)?.closest?.("a[href]") != null) {
-      // Rendered links live inside the editing surface. Keep them mounted until
-      // click and leave the existing source selection in place.
+    if (this.#pointerLink(this.#view, event) !== undefined) {
+      // Keep the source selection and its decoration set until activation.
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -352,17 +352,75 @@ export class LivePreviewController {
   };
 
   readonly #onContentClick = (event: MouseEvent): void => {
-    if (!this.#enabled || event.defaultPrevented) return;
-    const link = (event.target as Element | null)?.closest?.<HTMLAnchorElement>("a.jot-live-preview-link[href]");
-    if (link == null) return;
-    activateRenderedLink(link, event, this.#options.onLink);
+    if (!this.#enabled || this.#view === undefined || event.defaultPrevented) return;
+    const url = this.#pointerLink(this.#view, event);
+    if (url !== undefined) this.#openLink(this.#view, url, event);
   };
+
+  #pointerLink(view: EditorView, event: MouseEvent): string | undefined {
+    if (event.button !== 0 || !linkModifier(event, view.dom.ownerDocument)) return undefined;
+    const target = event.target as Element | null;
+    const anchor = target?.closest?.('a.jot-live-preview-link[href], a[data-jot-kind="link"][href]');
+    if (anchor != null) return sanitizeUrl(anchor.getAttribute("href") ?? "");
+    const source = target?.closest?.<HTMLElement>("[data-jot-table-link-source]");
+    if (source != null) {
+      return sanitizeUrl(source.previousElementSibling?.getAttribute("href") ?? "");
+    }
+    const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    return position === null ? undefined : this.#linkAt(view.state, position);
+  }
+
+  #linkAt(state: EditorState, position: number): string | undefined {
+    let node = syntaxTree(state).resolveInner(position, 1);
+    for (;;) {
+      if (node.name === "Image") return undefined;
+      if (node.name === "Link" || node.name === "Autolink") {
+        const url = node.getChild("URL");
+        if (url === null) return undefined;
+        const destination = state.sliceDoc(url.from, url.to)
+          .replace(/^<(.+)>$/u, "$1")
+          .replace(/\\([\p{P}\p{S}])/gu, "$1");
+        return sanitizeUrl(node.name === "Autolink" && destination.includes("@") &&
+          !/^[a-z][a-z0-9+.-]*:/iu.test(destination) ? `mailto:${destination}` : destination);
+      }
+      const parent = node.parent;
+      if (parent === null) return undefined;
+      node = parent;
+    }
+  }
+
+  ownsTextInput(target: EventTarget | null): boolean {
+    return target === this.#view?.contentDOM || this.#tableIme?.owns(target) === true;
+  }
+
+  linkAtCursor(): string | undefined {
+    const state = this.#view?.state;
+    if (state === undefined || state.selection.ranges.length !== 1 || !state.selection.main.empty) return undefined;
+    return this.#linkAt(state, state.selection.main.head);
+  }
+
+  openLinkAtCursor(): boolean {
+    const view = this.#view;
+    if (view === undefined || view.composing || this.#composing) return false;
+    const url = this.linkAtCursor();
+    if (url === undefined) return false;
+    this.#openLink(view, url);
+    return true;
+  }
+
+  #openLink(view: EditorView, url: string, event?: MouseEvent): void {
+    event?.preventDefault();
+    if (this.#options.onOpenLink !== undefined) this.#options.onOpenLink(url);
+    else if (event !== undefined && this.#options.onLink !== undefined) this.#options.onLink(url, event);
+    else openLinkInBrowser(url, view.dom.ownerDocument);
+  }
 
   readonly #onPointerEnd = (event?: Event): void => {
     if (!this.#pointerSelecting) return;
     const canceled = event?.type === "blur" || event?.type === "pointercancel";
     if (canceled && this.#view !== undefined) cancelLivePreviewPointerSelection(this.#view);
     this.#pointerSelecting = false;
+    this.#renderRuntime?.refreshSelection();
     const refresh = this.#refreshAfterPointer;
     const needsProjection = this.#refreshAfterPointerNeedsProjection;
     this.#refreshAfterPointer = false;
@@ -836,6 +894,7 @@ export class LivePreviewController {
     this.#renderRuntime = new RenderRuntime({
       root: view.dom,
       scrollElement: view.scrollDOM,
+      commitAsyncBlock: (end, commit) => preserveVisibleCaret(view, end, commit),
       session: this.#options.session,
       ...(this.#options.pluginRegistry === undefined ? {} : { pluginRegistry: this.#options.pluginRegistry }),
       overscanPixels: 640,
@@ -908,11 +967,12 @@ export class LivePreviewController {
       ...(this.#options.resolveImageSrc === undefined ? {} : { resolveImageSrc: this.#options.resolveImageSrc }),
       ...(this.#options.renderMath === undefined ? {} : { renderMath: this.#options.renderMath }),
       onLink: (url, event) => {
-        // The rendered widget is inside the editing surface; Chromium does
-        // not consistently follow its anchors via the native default action.
-        if (this.#options.onLink !== undefined) this.#options.onLink(url, event);
-        else view.dom.ownerDocument.defaultView?.open(url, "_blank", "noopener,noreferrer");
+        if (event.button === 0 && linkModifier(event, view.dom.ownerDocument)) {
+          event.stopPropagation();
+          this.#openLink(view, url, event);
+        }
       },
+      renderTableLinkSource: () => !this.#pointerSelecting,
       ...(this.#options.resolveImageMetadata === undefined
         ? {}
         : { resolveImageMetadata: this.#options.resolveImageMetadata }),

@@ -91,7 +91,12 @@ pub(super) fn parse(
                 });
             }
             let skip = if task.is_some() { 3 } else { 0 };
-            let parsed = inline::parse(&text[skip..], content.start_utf16 + skip as u32, ids)?;
+            let parsed = inline::parse(
+                &text[skip..],
+                content.start_utf16 + skip as u32,
+                context._profile,
+                ids,
+            )?;
             inline_roots.extend(parsed.roots);
             inline_nodes.extend(parsed.nodes);
             if has_next {

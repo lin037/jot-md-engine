@@ -8,6 +8,8 @@ const suites = {
     ["interaction/editor-outline-browser.mjs"],
     ["demo/editor-mermaid-viewport-browser.mjs"],
     ["demo/editor-mermaid-viewport-browser.mjs", "--preview"],
+    ["demo/editor-html-inline-browser.mjs"],
+    ["demo/editor-source-highlight-browser.mjs", "--preview"],
     ["demo/demo-large-mixed-browser.mjs"],
   ],
   interaction: [
@@ -20,6 +22,7 @@ const suites = {
     ["layout/editor-scrollbar-browser.mjs"],
     ["layout/editor-metric-guard-browser.mjs"],
     ["layout/editor-boundary-audit-browser.mjs"],
+    ["layout/editor-image-readiness-browser.mjs"],
   ],
   quote: [
     ["layout/quote/editor-blockquote-browser.mjs"],

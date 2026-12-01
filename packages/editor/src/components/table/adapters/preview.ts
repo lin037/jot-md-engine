@@ -30,6 +30,7 @@ import {
 } from "./dom.js";
 import {
   domRangeForSourceOffset,
+  readDomSourceRange,
   sourceOffsetAtPoint,
 } from "../../common/dom-position.js";
 import {
@@ -440,7 +441,8 @@ export class TableGrid implements TablePreviewComponent {
 
   #cellPointerDown(event: MouseEvent): void {
     if (event.button !== 0) return;
-    if ((event.target as Element | null)?.closest?.("a[href]") != null) return;
+    if (this.#runtime.options.renderTableLinkSource === undefined &&
+        (event.target as Element | null)?.closest?.("a[href]") != null) return;
     const target = event.target instanceof Element
       ? event.target.closest<HTMLElement>(".jot-table-cell[data-jot-column-index]")
       : null;
@@ -790,8 +792,36 @@ export class TableGrid implements TablePreviewComponent {
     return cell;
   }
 
+  #renderInlineSource(cell: HTMLElement, offset: number | undefined): void {
+    const previous = cell.querySelector<HTMLElement>("[data-jot-table-inline-source]");
+    const linkSelector = this.#runtime.options.renderTableLinkSource?.() === true ? ', [data-jot-kind="link"]' : '';
+    const targets = offset === undefined ? [] : cell.querySelectorAll<HTMLElement>(
+      '[data-jot-kind="inline-break"], [data-jot-html-image]' + linkSelector,
+    );
+    for (const target of targets) {
+      const range = readDomSourceRange(target);
+      if (range === undefined || offset === undefined || offset < range.from || offset >= range.to) continue;
+      const current = this.#runtime.options.session.adapter.text.text.slice(range.from, range.to);
+      if (previous?.previousElementSibling === target &&
+          previous.textContent === current && previous.dataset["jotSourceFrom"] === String(range.from)) return;
+      previous?.remove();
+      const source = cell.ownerDocument.createElement("span");
+      source.dataset["jotTableInlineSource"] = "";
+      if (target.dataset["jotKind"] === "link") source.dataset["jotTableLinkSource"] = "";
+      source.dataset["jotSourceFrom"] = String(range.from);
+      source.dataset["jotSourceTo"] = String(range.to);
+      source.textContent = current;
+      target.after(source);
+      cell.setAttribute("data-jot-table-inline-expanded", "");
+      return;
+    }
+    previous?.remove();
+    cell.removeAttribute("data-jot-table-inline-expanded");
+  }
+
   #applySelection(cell: HTMLElement, node: RenderNode | undefined): void {
     if (node === undefined || node.kind !== "table-cell") {
+      if (cell.hasAttribute("data-jot-table-inline-expanded")) this.#renderInlineSource(cell, undefined);
       setElementClass(cell, "jot-live-preview-table-cell--active", false);
       setElementClass(cell, "jot-live-preview-table-cell--selected", false);
       if (cell.hasAttribute("aria-selected")) cell.removeAttribute("aria-selected");
@@ -813,6 +843,9 @@ export class TableGrid implements TablePreviewComponent {
     const selected = selection !== undefined &&
       selection.anchor !== selection.head &&
       rangesIntersect(from, to, selectionFrom, selectionTo);
+    if (active || cell.hasAttribute("data-jot-table-inline-expanded")) {
+      this.#renderInlineSource(cell, active ? Number(selection!.head) : undefined);
+    }
     setElementClass(cell, "jot-live-preview-table-cell--active", active);
     setElementClass(cell, "jot-live-preview-table-cell--selected", selected);
     setElementAttribute(cell, "aria-selected", active || selected ? "true" : "false");

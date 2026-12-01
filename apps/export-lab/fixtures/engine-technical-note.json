@@ -1,0 +1,23 @@
+{
+  "paper": "A4",
+  "columns": 2,
+  "gutter": 9,
+  "fontSize": 11,
+  "lineSpacing": 0.57,
+  "headingScale": 1.04,
+  "margins": {
+    "top": 17,
+    "right": 18,
+    "bottom": 18,
+    "left": 18
+  },
+  "pageBreakBefore": [
+    47
+  ],
+  "spanBefore": [
+    14
+  ],
+  "columnBreakBefore": [
+    67
+  ]
+}

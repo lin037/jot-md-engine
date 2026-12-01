@@ -2,7 +2,13 @@
 
 **English** · [简体中文](../zh-CN/guides/markdown.md)
 
-Jot implements a fast, predictable Markdown dialect designed for line-oriented incremental editing and clean source preservation. Most standard Markdown and GFM constructs work as expected, with a few explicit rules around physical lines, code fences, block quotes, and list continuations.
+Jot implements a fast, predictable Markdown dialect designed for line-oriented incremental editing and clean source preservation. Most standard CommonMark and GFM constructs work out of the box, with three explicit rules to keep in mind when migrating existing documents.
+
+> **3 Key Differences from Standard CommonMark / GFM**
+>
+> 1. **Fenced code languages**: Backtick fences default to requiring a space before the language name (` ``` ts `). Add `{ id: "commonmark-fence-language", version: "1.0.0" }` to `session.syntaxProfile.enabledExtensions` if your documents use standard ` ```ts ` fences.
+> 2. **Physical-line paragraphs**: Each normal line is a separate paragraph, and Setext headings (`---` beneath text) are not used (`---` parses as a thematic break).
+> 3. **Line-prefixed block quotes**: Every physical line inside a block quote must carry its own `>` prefix (lazy continuation lines without `>` exit the quote).
 
 ## Supported Syntax
 
@@ -14,8 +20,16 @@ Jot implements a fast, predictable Markdown dialect designed for line-oriented i
 | Links & images | `[text](url)`, `![alt](url)`, `<https://example.org>`, `<user@example.org>`. Balanced parentheses in URLs are supported. |
 | Lists & tasks | Unordered (`-`, `*`, `+`), ordered (`1.`, `1)`), and task items (`- [ ]`, `- [x]`). Ordered items preserve source numbers. |
 | Math | Inline `$x+y$` or `\(x+y\)` on a single physical line. Block math via standalone `$$` / `$$`, `\[` / `\]`, or single-line `\[x+y\]`. |
-| Tables | GFM pipe tables. Header and delimiter row column counts must match; delimiter columns require at least three `-` (`:---`, `:---:`, `---:`). Escaped or code-wrapped pipes remain cell content. |
-| Raw HTML | Displayed safely as literal text rather than injected as raw DOM HTML. |
+| Tables | GFM pipe tables. Header and delimiter row column counts must match; delimiter columns require one or more `-` (`:-`, `:-:`, `-:`). Escaped or code-wrapped pipes remain cell content. |
+| Raw HTML | Literal text by default. The optional [inline HTML extension](#inline-html-compatibility) recognizes line breaks and images. |
+
+## Inline HTML Compatibility
+
+Enable `{ id: "html-inline", version: "1.0.0" }` in `session.syntaxProfile.enabledExtensions`. The extension recognizes `<br>`, `<br >`, `<br/>` and `<br />` as visual line breaks, including within table cells. Tag names are case-insensitive.
+
+Single-line `<img>` tags support `src`, `alt`, `title`, `width`, `height`, `class`, and scalar `style` declarations. Supported size properties are `width` and `max-width` in pixels or percentages, and `height` in pixels or `auto`. Each tag can be up to 16 KiB.
+
+Hosts can target a class such as `badge` with `.jot-image[data-jot-image-class~="badge"]`. Inside a pipe table, write `\|` or `&#124;` for a literal pipe in an attribute. Source mode and saved files always retain the original HTML tags.
 
 ## Key Design Differences
 
@@ -24,6 +38,10 @@ Jot implements a fast, predictable Markdown dialect designed for line-oriented i
 Every normal physical line is parsed as its own paragraph node, and blank lines retain explicit positions in the syntax tree. Setext headings (`---` under text) are intentionally not used—`---` on the following line parses as a paragraph followed by a thematic break.
 
 ### Code Fences
+
+Source, Live Preview, and code previews use the full CodeMirror language catalog, including CSS, Shell, Rust, SQL, Python, and JSON. Fence labels accept language names, aliases, and registered extensions. A displayed formula uses LaTeX colors when its source is visible. Grammars load on demand. Unsupported languages and blocks over the highlighting budget (at most 8,192 UTF-16 code units) remain plain text.
+
+Jot uses CodeMirror's language parsers and text decorations to highlight code fences, with a lightweight LaTeX tokenizer shared by formula source and LaTeX fences. Read-only code previews use the same syntax categories. Customize their colors in [theming](theming.md#syntax-highlighting-colors).
 
 By default, backtick fences use three backticks with a single ASCII space before the language name:
 

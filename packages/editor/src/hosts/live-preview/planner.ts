@@ -720,6 +720,7 @@ export function planLivePreview(input: LivePreviewPlanInput): LivePreviewPlan {
         // the explicit marker range; hide its two spaces, never the LF.
         replace(node, textRange(Number(node.sourceRange.from), Number(node.sourceRange.to) - 1), undefined, true);
         return;
+      case "inline-break":
       case "inline-math":
       case "image": {
         replace(node, node.sourceRange, {

@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@mermaid-js/layout-elk": "0.2.3",
+    "elkjs": "^0.9.3",
     "katex": "^0.18.1",
     "mermaid": "^11.17.2"
   }

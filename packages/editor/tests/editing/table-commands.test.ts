@@ -438,6 +438,16 @@ function equal<T>(actual: T, expected: T): void {
   }
 }
 
+{
+  const source = "| A | B | C |\n| :- | --: | :-: |\n| - | - | - |\n| tail | value |";
+  const body = source.lastIndexOf("| - | - | - |") + 2;
+  const tail = source.indexOf("tail");
+  equal(tableAt(source, tail)?.columnCount, 3);
+  equal(tableSurfacePositionAt(source, body)?.kind, "cell");
+  equal(tableAt(source, body)?.delimiter.from, source.indexOf("| :-"));
+  equal(tableAt(source, tail)?.body.length, 2);
+  equal(tableCellAt(source, source.indexOf("--:")), undefined);
+}
 table_cell_helpers_respect_escaped_pipes_and_delimiter_context();
 table_cell_helpers_match_rust_pipe_rules_for_inline_syntax();
 table_helpers_support_rows_without_outer_pipes();

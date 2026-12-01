@@ -1,4 +1,5 @@
 import { editorI18nAt } from "../../core/i18n.js";
+import { sourceHighlighting } from "./source-highlight.js";
 import { ImageInput } from "./image-input.js";
 import { sourceSnapshot } from "../shared/source-snapshot.js";
 import {
@@ -147,6 +148,7 @@ interface DesiredInputState {
 export class CodeMirrorSource {
   readonly view: EditorView;
   readonly #options: Omit<CodeMirrorSourceOptions, "history">;
+  readonly #awaitDocumentOpen: (() => Promise<void> | undefined) | undefined;
   readonly #commands: EditorCommandRegistry;
   readonly #unsubscribe: () => void;
   readonly #unsubscribeCommands: () => void;
@@ -167,8 +169,12 @@ export class CodeMirrorSource {
   #pendingBase: string;
   #pendingChanges: ChangeSet;
 
-  constructor({ history: historySnapshot, ...options }: CodeMirrorSourceOptions) {
+  constructor(
+    { history: historySnapshot, ...options }: CodeMirrorSourceOptions,
+    awaitDocumentOpen?: () => Promise<void> | undefined,
+  ) {
     this.#options = options;
+    this.#awaitDocumentOpen = awaitDocumentOpen;
     const i18n = editorI18nAt(options.root);
     this.#commands = options.commands ?? createDefaultEditorCommandRegistry();
     if (options.saveImage) {
@@ -202,6 +208,7 @@ export class CodeMirrorSource {
       sourceReadOnlyFilter,
       EditorState.phrases.of(i18n.phrases),
       sourceSearch(),
+      sourceHighlighting(options.session),
       this.#commandBindings.of(keymap.of(this.#commandKeymap())),
       keymap.of([
         { key: "Enter", run: view => options.autoCloseCodeFences !== false &&
@@ -266,7 +273,7 @@ export class CodeMirrorSource {
       EditorView.updateListener.of(update => {
         this.#imageInput?.update(update);
         this.#accept(update);
-        if (update.selectionSet || update.startState.readOnly !== update.state.readOnly) this.#loadSelectedQuoteRow(update.view);
+        if (update.selectionSet) this.#loadSelectedQuoteRow(update.view);
       }),
       ...(options.lineWrapping === false ? [] : [EditorView.lineWrapping]),
       ...(options.extensions ?? []),
@@ -395,6 +402,7 @@ export class CodeMirrorSource {
         EditorView.editable.of(!readOnly),
       ]),
     });
+    if (!readOnly) this.#loadSelectedQuoteRow(this.view);
   }
 
   setValue(source: string): void {
@@ -595,7 +603,8 @@ export class CodeMirrorSource {
     if (this.#compositionCommitPending) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
-    await this.#syncing;
+    this.#ensureSynchronized();
+    while (this.#syncing !== undefined) await this.#syncing;
     await this.#options.transactions.settled();
     await this.#quoteRequest?.done;
     if (this.#options.session.terminalError) throw this.#options.session.terminalError;
@@ -712,11 +721,18 @@ export class CodeMirrorSource {
     // finally callback must not start a new drain until compositionend and
     // the browser's final input event have both been processed.
     if (this.#syncing !== undefined || this.#disposed || this.#options.session.terminalError ||
-        this.#compositionActive || this.#compositionCommitPending) return;
-    const run = this.#synchronizeLoop();
+        this.#pendingChanges.empty || this.#compositionActive || this.#compositionCommitPending) return;
+    // Keep the optimistic ChangeSet intact until the Worker has opened the
+    // document. A failed open must leave the draft available for a retry.
+    const opening = this.#awaitDocumentOpen?.();
+    let openFailed = false;
+    const run = opening === undefined ? this.#synchronizeLoop() : opening.then(
+      () => this.#synchronizeLoop(),
+      error => { openFailed = true; throw error; },
+    );
     this.#syncing = run.finally(() => {
       this.#syncing = undefined;
-      if (!this.#disposed && !this.#pendingChanges.empty) this.#ensureSynchronized();
+      if (!openFailed) this.#ensureSynchronized();
     });
     void this.#syncing.catch((error) => this.#options.onError?.(error));
   }

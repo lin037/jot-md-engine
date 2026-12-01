@@ -5,6 +5,7 @@
 
 mod atom;
 mod emphasis;
+mod html;
 
 use std::ops::Range;
 
@@ -40,6 +41,7 @@ struct Utf16Checkpoint {
 pub(super) struct InlineInput {
     text: String,
     table_cell: bool,
+    html_inline: bool,
     mappings: Vec<MappingSegment>,
     // Non-ASCII input gets one checkpoint per roughly 256 bytes. Each query
     // scans only the short tail after its checkpoint, including recursive
@@ -111,6 +113,7 @@ impl InlineInput {
         Ok(Self {
             text,
             table_cell: false,
+            html_inline: false,
             mappings,
             utf16_checkpoints,
         })
@@ -199,23 +202,26 @@ impl InlineInput {
 pub(crate) fn parse(
     source: &str,
     base_utf16: u32,
+    profile: &super::CompiledSyntaxProfile,
     ids: &mut NodeIdAllocator,
 ) -> Result<ParsedInline, ParseError> {
-    parse_single_line(source, base_utf16, false, ids)
+    parse_single_line(source, base_utf16, false, profile, ids)
 }
 
 pub(crate) fn parse_table_cell(
     source: &str,
     base_utf16: u32,
+    profile: &super::CompiledSyntaxProfile,
     ids: &mut NodeIdAllocator,
 ) -> Result<ParsedInline, ParseError> {
-    parse_single_line(source, base_utf16, true, ids)
+    parse_single_line(source, base_utf16, true, profile, ids)
 }
 
 fn parse_single_line(
     source: &str,
     base_utf16: u32,
     table_cell: bool,
+    profile: &super::CompiledSyntaxProfile,
     ids: &mut NodeIdAllocator,
 ) -> Result<ParsedInline, ParseError> {
     // 加入 code span、escape、autolink 和 bracket 构造后，应先识别它们受保护的
@@ -230,14 +236,17 @@ fn parse_single_line(
         end_utf16,
     }])?;
     input.table_cell = table_cell;
+    input.html_inline = profile.html_inline();
     emphasis::parse(&input, ids)
 }
 
 pub(crate) fn parse_lines(
     lines: &[InlineLine<'_>],
+    profile: &super::CompiledSyntaxProfile,
     ids: &mut NodeIdAllocator,
 ) -> Result<ParsedInline, ParseError> {
-    let input = InlineInput::from_lines(lines)?;
+    let mut input = InlineInput::from_lines(lines)?;
+    input.html_inline = profile.html_inline();
     emphasis::parse(&input, ids)
 }
 
@@ -342,7 +351,13 @@ mod tests {
     fn many_unicode_inline_nodes_keep_exact_ranges_and_ids() {
         let unit = "中文😀 `代码` [**标签😀**](https://example.test) $x$ ";
         let source = unit.repeat(1_024);
-        let parsed = parse(&source, 103, &mut NodeIdAllocator::new()).unwrap();
+        let parsed = parse(
+            &source,
+            103,
+            &crate::syntax::CompiledSyntaxProfile::compile(Default::default()),
+            &mut NodeIdAllocator::new(),
+        )
+        .unwrap();
         let unit_utf16 = utf16_len(unit).unwrap();
         let code_start = utf16_len(unit.split('`').next().unwrap()).unwrap();
         let code_len = utf16_len("`代码`").unwrap();
@@ -360,7 +375,13 @@ mod tests {
             };
             assert_eq!(content_range, TextRange::new(from + 1, from + code_len - 1));
         }
-        let second = parse(&source, 103, &mut NodeIdAllocator::new()).unwrap();
+        let second = parse(
+            &source,
+            103,
+            &crate::syntax::CompiledSyntaxProfile::compile(Default::default()),
+            &mut NodeIdAllocator::new(),
+        )
+        .unwrap();
         assert_eq!(parsed.roots, second.roots);
         assert_eq!(parsed.nodes, second.nodes);
     }
@@ -375,7 +396,13 @@ mod tests {
             let mut node_count = 0;
             for _ in 0..3 {
                 let start = Instant::now();
-                let parsed = parse(black_box(&source), 103, &mut NodeIdAllocator::new()).unwrap();
+                let parsed = parse(
+                    black_box(&source),
+                    103,
+                    &crate::syntax::CompiledSyntaxProfile::compile(Default::default()),
+                    &mut NodeIdAllocator::new(),
+                )
+                .unwrap();
                 elapsed.push(start.elapsed());
                 node_count = parsed.nodes.len();
                 black_box(parsed);

@@ -8,7 +8,7 @@ export async function checkDemoImageInput(c, click, profile) {
   const setup = async () => {
     await c.evaluate("imageView.focus();imageView.dispatch({selection:{anchor:0,head:imageView.state.doc.length}})");
     await c.command('Input.insertText', {text:'左🙂选中右'});
-    await waitForEvaluation(c, "document.querySelector('#status').textContent==='正文已确认' && imageView.state.doc.toString()==='左🙂选中右'", 15000);
+    await waitForEvaluation(c, "document.querySelector('#status').dataset.state==='complete' && imageView.state.doc.toString()==='左🙂选中右'", 15000);
     await c.evaluate('imageView.dispatch({selection:{anchor:5,head:3}})');
   };
   const toolbar = '[data-jot-toolbar-command="toolbar.open-image"]';

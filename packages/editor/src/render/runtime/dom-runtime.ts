@@ -36,6 +36,7 @@ import {
   ProjectedChildren,
   ProjectedLines,
 } from "./projected-components.js";
+import { cancelSourceHighlight, highlightMathSource } from "../../components/source-highlight/dom.js";
 import { PluginCodeBlock } from "./plugin-code-block.js";
 
 export interface RenderComponent {
@@ -410,6 +411,7 @@ export class RenderRuntime {
   }
 
   disposeSubtree(root: HTMLElement): void {
+    cancelSourceHighlight(root);
     const elements = [root, ...root.querySelectorAll<HTMLElement>("[data-jot-component]")];
     for (const element of elements) {
       this.#components.get(element)?.dispose();
@@ -425,6 +427,7 @@ export class RenderRuntime {
     }
     const code = this.#options.root.ownerDocument.createElement("code");
     code.textContent = source;
+    highlightMathSource(code, node, source);
     return code;
   }
 
@@ -432,6 +435,7 @@ export class RenderRuntime {
     return {
       document: this.#options.root.ownerDocument,
       mode: "preview",
+      highlightMathSource,
       i18n: this.i18n,
       sourceForRange: (range) => this.#source(range),
       onDeferred: (deferred, host) => {

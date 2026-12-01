@@ -32,6 +32,7 @@ pub(super) fn parse(
         ids,
         &mut row_ids,
         &mut descendants,
+        context._profile,
     )?;
 
     // 对齐分隔行属于 Table 语法，不是可见数据行。
@@ -51,6 +52,7 @@ pub(super) fn parse(
             ids,
             &mut row_ids,
             &mut descendants,
+            context._profile,
         )?;
         cursor += 1;
     }
@@ -95,6 +97,7 @@ fn append_row(
     ids: &mut NodeIdAllocator,
     row_ids: &mut Vec<super::super::NodeId>,
     descendants: &mut Vec<SyntaxNode>,
+    profile: &CompiledSyntaxProfile,
 ) -> Result<(), ParseError> {
     let row_id = ids.allocate();
     let mut cell_ids = Vec::with_capacity(cells.len());
@@ -109,7 +112,7 @@ fn append_row(
         let to = from
             .checked_add(utf16_len(content).map_err(|_| ParseError::DocumentTooLarge)?)
             .ok_or(ParseError::DocumentTooLarge)?;
-        let inline = inline::parse_table_cell(content, from, ids)?;
+        let inline = inline::parse_table_cell(content, from, profile, ids)?;
         let cell_id = ids.allocate();
         cell_ids.push(cell_id);
         cell_nodes.push(SyntaxNode {
@@ -160,6 +163,7 @@ pub(crate) fn parse_standalone_row(
         ids,
         &mut row_ids,
         &mut nodes,
+        profile,
     )?;
     let row_id = row_ids[0];
     let root_index = nodes
@@ -263,7 +267,7 @@ fn delimiter_alignment(cell: &str) -> Option<TableAlignment> {
         return None;
     }
     let dashes = &cell[from..to];
-    if dashes.len() < 3 || !dashes.bytes().all(|byte| byte == b'-') {
+    if dashes.is_empty() || !dashes.bytes().all(|byte| byte == b'-') {
         return None;
     }
     Some(match (left, right) {
@@ -293,7 +297,8 @@ mod tests {
         assert!(split_cells("a b").is_none());
         assert_eq!(split_cells("| a | b |").unwrap().len(), 2);
         assert_eq!(delimiter_alignment(":---:"), Some(TableAlignment::Center));
-        assert_eq!(delimiter_alignment("--"), None);
+        assert_eq!(delimiter_alignment("--"), Some(TableAlignment::None));
+        assert_eq!(delimiter_alignment("::"), None);
     }
 
     #[test]

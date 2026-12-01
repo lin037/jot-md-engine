@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="144" viewBox="0 0 680 144">
+  <rect x="1" y="1" width="678" height="142" rx="14" fill="#edf3ef" stroke="#b5c9c0" stroke-width="2"/>
+  <path d="M184 72h52m-8-8 8 8-8 8 M431 72h52m-8-8 8 8-8 8" stroke="#568274" stroke-width="2.5" fill="none"/>
+  <g fill="#21493f" font-family="sans-serif" font-weight="600" font-size="20" text-anchor="middle">
+    <text x="100" y="78">Markdown</text>
+    <text x="334" y="78">Document nodes</text>
+    <text x="572" y="78">PDF / PNG</text>
+  </g>
+</svg>

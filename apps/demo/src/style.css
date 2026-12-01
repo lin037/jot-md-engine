@@ -127,7 +127,7 @@ body > .jot-direct-scrollbar .jot-direct-scrollbar__thumb, #outline-panel .jot-d
 .metric-cards dt { min-width: 0; }
 .metric-cards dt button { border: 0; border-radius: 2px; padding: 5px 0; background: none; color: var(--muted); text-align: start; cursor: help; text-decoration: underline dotted var(--rule-strong); text-underline-offset: 4px; }
 .metric-cards dt button:hover { background: none; color: var(--ink); }
-.metric-cards dd { margin: 0; font-size: 14px; font-weight: 600; }
+.metric-cards dd { margin: 0; font-size: 14px; font-weight: 600; flex: none; text-align: end; white-space: nowrap; }
 .metric-cards [role="tooltip"] {
   display: none; position: absolute; z-index: 1; inset: 100% 0 auto;
   padding: 8px 10px; border: 1px solid var(--rule-strong); border-radius: 5px;
@@ -232,7 +232,7 @@ body > .jot-direct-scrollbar .jot-direct-scrollbar__thumb, #outline-panel .jot-d
   .identity { gap: 4px; }
   .identity img { width: 30px; height: 30px; }
   .identity h1 { font-size: 17px; }
-  .header-actions { gap: 1px; }
+  .header-actions { min-width: 0; flex-wrap: wrap; justify-content: flex-end; gap: 1px; }
   .header-actions button { padding-inline: 5px; font-size: 12px; white-space: nowrap; }
   .toolbar { gap: 5px 8px; }
   .command-trigger kbd { display: none; }

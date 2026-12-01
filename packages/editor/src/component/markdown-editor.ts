@@ -1,3 +1,4 @@
+import { linkModifier } from "../components/common/dom-renderer.js";
 import { EditorI18n, type EditorTranslations } from "../core/i18n.js";
 import type { DocumentPatch, EditorSelection, Revision, TextRange } from "@jot-md/editor-protocol";
 import {
@@ -133,6 +134,16 @@ export class MarkdownEditor {
     if (!this.#disposed && this.#opened) void this.invalidateLayout().catch((error) => this.#onError?.(error));
   };
   #modeTail: Promise<void> = Promise.resolve();
+  readonly #onLinkKeyDown = (event: KeyboardEvent): void => {
+    if (!this.#opened || this.#disposed || event.defaultPrevented || event.repeat ||
+        event.isComposing || event.keyCode === 229 || event.key !== "Enter" ||
+        !linkModifier(event, this.#root.ownerDocument) || !this.livePreview.ownsTextInput(event.target)) return;
+    if (this.livePreview.openLinkAtCursor()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   readonly #onShortcutKeyDown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !this.#opened || this.#disposed) return;
     // CodeMirror already resolves the bindings in its own input.
@@ -289,7 +300,7 @@ export class MarkdownEditor {
         this.events.acceptInput(event);
         onInputTransaction?.(event);
       },
-      readOnly: true,
+      readOnly: this.#readOnly,
       canHandleAction: action => this.#canHandleAction(action) ||
         (options.input?.canHandleAction?.(action) ?? options.input?.onCommandAction !== undefined),
       onCommandExecuted: event => {
@@ -300,7 +311,7 @@ export class MarkdownEditor {
       },
       onCommandAction: (action) => this.#commandAction(action) || options.input?.onCommandAction?.(action) === true,
       ...(this.#onError === undefined ? {} : { onError: this.#onError }),
-    });
+    }, () => this.#opened ? undefined : this.open());
     if (initialLayout !== undefined) {
       applyEditorTypography(this.input.view.contentDOM, initialLayout);
       applyEditorTypography(this.surfacePane, initialLayout);
@@ -356,6 +367,7 @@ export class MarkdownEditor {
       focusEditor: () => this.focus(),
       ...(options.openShortcutSettings === undefined ? {} : { openShortcutSettings: options.openShortcutSettings }),
     });
+    this.inputPane.addEventListener("keydown", this.#onLinkKeyDown, true);
     this.#root.addEventListener("keydown", this.#onShortcutKeyDown);
     try { this.#plugins.activate(this); } catch (error) { this.dispose(); throw error; }
   }
@@ -472,7 +484,7 @@ export class MarkdownEditor {
   setReadOnly(readOnly: boolean): void {
     this.#assertLive();
     this.#readOnly = readOnly;
-    this.input.setReadOnly(!this.#opened || readOnly);
+    this.input.setReadOnly(readOnly);
     this.#root.toggleAttribute("data-jot-editor-read-only", readOnly);
   }
 
@@ -687,6 +699,7 @@ export class MarkdownEditor {
     this.#root.ownerDocument.fonts?.removeEventListener("loadingdone", this.#onFontsLoaded);
     this.#root.removeEventListener("jot-image-metadata", this.#onFontsLoaded);
     this.#root.removeEventListener("jot-math-rendered", this.#onFontsLoaded);
+    this.inputPane.removeEventListener("keydown", this.#onLinkKeyDown, true);
     this.#root.removeEventListener("keydown", this.#onShortcutKeyDown);
     this.#commandUI.dispose();
     this.headingFolds.dispose();
@@ -722,6 +735,7 @@ export class MarkdownEditor {
     if (handler) return handler.available();
     if (action.startsWith("focus.")) return !this.input.view.composing &&
       (action === "focus.editor" || [...this.#focusTargets].some(entry => entry.command === action));
+    if (action === "link.open") return this.livePreview.linkAtCursor() !== undefined;
     if (action === "editor.exit-block" || action === "editor.insert-before") {
       return this.livePreview.canExitBlock(action === "editor.insert-before" ? "before" : "after");
     }
@@ -753,6 +767,7 @@ export class MarkdownEditor {
     if (action === "heading-fold.unfold-all") { this.headingFolds.unfoldAll(); return true; }
     if (action === "command.palette") { this.#commandUI.open(); return true; }
     if (action === "shortcut.settings") { this.#commandUI.openSettings(); return true; }
+    if (action === "link.open") return this.livePreview.openLinkAtCursor();
     if (action === "editor.exit-block" || action === "editor.insert-before") {
       return this.livePreview.exitBlock(action === "editor.insert-before" ? "before" : "after");
     }

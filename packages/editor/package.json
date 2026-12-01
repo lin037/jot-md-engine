@@ -1,6 +1,6 @@
 {
   "name": "@jot-md/editor",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "MIT",
   "description": "Embeddable Markdown editor with live preview, editable tables, and viewport-based rendering for large documents. Built with CodeMirror 6 and a Rust/Wasm Web Worker.",
   "repository": {
@@ -65,6 +65,10 @@
       "types": "./dist/plugins/mermaid.d.ts",
       "import": "./dist/plugins/mermaid.js"
     },
+    "./mermaid/elk": {
+      "types": "./dist/plugins/mermaid/elk.d.ts",
+      "import": "./dist/plugins/mermaid/elk.js"
+    },
     "./heading-fold": {
       "types": "./dist/plugins/heading-fold.d.ts",
       "import": "./dist/plugins/heading-fold.js"
@@ -112,11 +116,35 @@
     "@codemirror/commands": "^6.8.1",
     "@codemirror/lang-markdown": "^6.3.3",
     "@codemirror/language": "^6.12.4",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.1",
     "@jot-md/editor-protocol": "workspace:*",
+    "@lezer/highlight": "^1.2.3",
     "katex": "^0.18.1"
+  },
+  "devDependencies": {
+    "@mermaid-js/layout-elk": "0.2.3",
+    "elkjs": "0.9.3",
+    "mermaid": "11.17.2"
+  },
+  "peerDependencies": {
+    "@mermaid-js/layout-elk": "0.2.3",
+    "elkjs": "^0.9.3",
+    "mermaid": "^11.17.2"
+  },
+  "peerDependenciesMeta": {
+    "@mermaid-js/layout-elk": {
+      "optional": true
+    },
+    "elkjs": {
+      "optional": true
+    },
+    "mermaid": {
+      "optional": true
+    }
   },
   "keywords": [
     "markdown",

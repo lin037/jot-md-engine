@@ -125,6 +125,31 @@ export function restoreLivePreviewViewport(
   }
 }
 
+/** Compensate only the synchronous movement of a focused native caret below an async block.
+ * Sampling at commit time respects any scroll or selection change during rendering. */
+export function preserveVisibleCaret(view: EditorView, sourceEnd: number, commit: () => void): void {
+  const selection = view.state.selection.main;
+  if (!view.hasFocus || view.composing || !selection.empty || selection.head < sourceEnd || sourceLines.has(view)) {
+    commit();
+    return;
+  }
+  const native = view.dom.ownerDocument.getSelection();
+  const caret = native?.rangeCount === 1 && native.isCollapsed ? native.getRangeAt(0) : undefined;
+  if (!caret || !view.contentDOM.contains(caret.startContainer)) {
+    commit();
+    return;
+  }
+  const before = caret.getBoundingClientRect();
+  const pane = view.scrollDOM.getBoundingClientRect();
+  commit();
+  if (before.height && before.top >= pane.top && before.bottom <= pane.bottom) {
+    const after = caret.getBoundingClientRect();
+    if (after.height && Math.abs(after.top - before.top) >= 1) {
+      view.scrollDOM.scrollTop += (after.top - before.top) / view.scaleY;
+    }
+  }
+}
+
 /** 在同步更新后立即恢复一次，并在浏览器完成下一轮布局后再确认一次。 */
 export function preserveLivePreviewViewport(
   view: EditorView,

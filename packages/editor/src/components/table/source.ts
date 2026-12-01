@@ -123,10 +123,13 @@ export type TableSurfaceNavigationTarget =
 export function tableCellAt(source: string, offset: number): TableCellRange | undefined {
   const safeOffset = Math.max(0, Math.min(source.length, offset));
   const { from: rowFrom, to: rowTo } = sourceLineAt(source, safeOffset);
-  const line = source.slice(rowFrom, rowTo);
-  const cells = tableRowCells(line, rowFrom);
-  if (cells.length === 0 || !isTableContext(source, rowFrom, rowTo, cells)) return undefined;
-  const cell = cellOnRow(cells, safeOffset, rowTo);
+  const anchor = toSourceLine(source, { from: rowFrom, to: rowTo });
+  if (anchor.cells.length === 0) return undefined;
+  const lines = collectTableLines(source, anchor, 1);
+  const anchorIndex = lines.findIndex((candidate) => candidate.from === rowFrom);
+  const delimiter = tableDelimiterAt(lines, anchorIndex);
+  if (delimiter === -1 || delimiter === anchorIndex) return undefined;
+  const cell = cellOnRow(anchor.cells, safeOffset, rowTo);
   return cell === undefined ? undefined : { ...cell, rowFrom, rowTo };
 }
 
@@ -166,10 +169,7 @@ export function replaceTableCell(
 
 /** 查找当前光标所在的 Rust/GFM 管道表格。 */
 export function tableAt(source: string, offset: number): TableSourceModel | undefined {
-  const cell = tableCellAt(source, offset);
-  if (cell === undefined) return undefined;
-  const table = tableFromLine(source, cell.rowFrom);
-  return table?.rows.some((row) => row.from === cell.rowFrom) === true ? table : undefined;
+  return tableCellTargetAt(source, offset)?.table;
 }
 
 /** Build command topology from the confirmed root bounds or the result of a single row edit. */
@@ -197,13 +197,12 @@ export function tableTargetInRange(source: string, offset: number, bounds: TextR
 }
 
 export function tableCellTargetAt(source: string, offset: number): TableCellTarget | undefined {
-  const cell = tableCellAt(source, offset);
-  if (cell === undefined) return undefined;
-  const table = tableFromLine(source, cell.rowFrom);
-  const row = table?.rows.find((candidate) => candidate.from === cell.rowFrom);
+  const position = clampOffset(source, offset);
+  const table = tableFromLine(source, position);
+  const row = table?.rows.find((candidate) => candidate.from <= position && position <= candidate.to);
   if (table === undefined || row === undefined) return undefined;
-  const matched = row.cells.find((candidate) => candidate.column === cell.column);
-  return matched === undefined ? undefined : { table, row, cell: matched };
+  const cell = cellOnRow(row.cells, position, row.to);
+  return cell === undefined ? undefined : { table, row, cell };
 }
 
 /**
@@ -741,43 +740,16 @@ export function isTableDelimiterLine(line: string): boolean {
 
 function isDelimiter(line: string, cells: readonly TableRowCell[], lineFrom = 0): boolean {
   return cells.length > 0 && cells.every((cell) =>
-    /^:?-{3,}:?$/u.test(line.slice(cell.from - lineFrom, cell.to - lineFrom)));
-}
-
-function isTableContext(source: string, rowFrom: number, rowTo: number, row: readonly TableRowCell[]): boolean {
-  if (isTableDelimiterLine(source.slice(rowFrom, rowTo))) return false;
-  let previousStart = rowFrom;
-  let widest = row.length;
-  while (previousStart > 0) {
-    const previousEnd = previousStart - 1;
-    previousStart = previousEnd === 0 ? 0 : source.lastIndexOf("\n", previousEnd - 1) + 1;
-    const previous = source.slice(previousStart, previousEnd);
-    const cells = tableRowCells(previous, 0);
-    if (cells.length === 0) break;
-    if (isDelimiter(previous, cells)) {
-      if (widest > cells.length || previousStart === 0) return false;
-      const header = sourceLineAt(source, previousStart - 1);
-      return tableRowCells(source.slice(header.from, header.to), 0).length === cells.length;
-    }
-    widest = Math.max(widest, cells.length);
-  }
-  if (rowTo === source.length) return false;
-  const next = sourceLineAt(source, rowTo + 1);
-  const text = source.slice(next.from, next.to);
-  const cells = tableRowCells(text, 0);
-  return cells.length === row.length && isDelimiter(text, cells);
+    /^:?-+:?$/u.test(line.slice(cell.from - lineFrom, cell.to - lineFrom)));
 }
 
 function tableFromLine(source: string, rowFrom: number): TableSourceModel | undefined {
-  const anchor = sourceLineAt(source, rowFrom);
-  const anchorLine = toSourceLine(source, anchor);
-  if (anchorLine.cells.length === 0 && !anchorLine.delimiter) return undefined;
+  const anchor = toSourceLine(source, sourceLineAt(source, rowFrom));
+  if (anchor.cells.length === 0) return undefined;
   const lines = collectTableLines(source, anchor);
   const anchorIndex = lines.findIndex((line) => line.from === anchor.from);
-  const delimiterIndex = nearestDelimiter(lines, anchorIndex);
-  if (delimiterIndex <= 0) return undefined;
-  const table = tableFromRows(lines, delimiterIndex);
-  return table !== undefined && table.from <= anchor.from && anchor.from <= table.to ? table : undefined;
+  const delimiterIndex = tableDelimiterAt(lines, anchorIndex);
+  return delimiterIndex === -1 ? undefined : tableFromRows(lines, delimiterIndex);
 }
 
 function tableFromRows(lines: readonly SourceLine[], delimiterIndex: number): TableSourceModel | undefined {
@@ -817,8 +789,12 @@ function sourceLineAt(source: string, offset: number): { readonly from: number; 
   return { from, to: next < 0 ? source.length : next };
 }
 
-function collectTableLines(source: string, anchor: { readonly from: number; readonly to: number }): readonly SourceLine[] {
-  const lines: SourceLine[] = [toSourceLine(source, anchor)];
+function collectTableLines(
+  source: string,
+  anchor: SourceLine,
+  followingRows = Infinity,
+): readonly SourceLine[] {
+  const lines: SourceLine[] = [anchor];
   let cursor = anchor.from;
   while (cursor > 0) {
     const previousTo = cursor - 1;
@@ -830,7 +806,7 @@ function collectTableLines(source: string, anchor: { readonly from: number; read
   }
   lines.reverse();
   cursor = anchor.to;
-  while (cursor < source.length && source[cursor] === "\n") {
+  for (let followed = 0; followed < followingRows && cursor < source.length && source[cursor] === "\n"; followed++) {
     const nextFrom = cursor + 1;
     const newline = source.indexOf("\n", nextFrom);
     const nextTo = newline < 0 ? source.length : newline;
@@ -855,12 +831,19 @@ function toSourceLine(
   };
 }
 
-function nearestDelimiter(lines: readonly SourceLine[], anchorIndex: number): number {
-  const candidates = lines
-    .map((_, index) => ({ index, distance: Math.abs(index - anchorIndex) }))
-    .filter(({ index }) => lines[index]?.delimiter === true && index > 0)
-    .sort((left, right) => left.distance - right.distance || left.index - right.index);
-  return candidates[0]?.index ?? -1;
+function tableDelimiterAt(lines: readonly SourceLine[], anchorIndex: number): number {
+  // Identify the first viable header/delimiter pair. A line of dashes later
+  // in the same table is an ordinary data row, even when every cell is "-".
+  for (let index = 1; index < lines.length && index <= anchorIndex + 1; index++) {
+    const candidate = lines[index]!;
+    const columns = candidate.cells.length;
+    if (!candidate.delimiter || lines[index - 1]!.cells.length !== columns) continue;
+    let end = index;
+    while (end < anchorIndex && lines[end + 1]!.cells.length <= columns) end++;
+    if (end >= anchorIndex) return index;
+    index = end + 1;
+  }
+  return -1;
 }
 
 function rowWithRole(line: SourceLine, role: TableSourceRowRole): TableSourceRow {

@@ -11,7 +11,8 @@ import { bindRuntimePanel } from "./runtime-panel.js";
 import { sample } from "./sample.js";
 import { bindShortcuts } from "./shortcuts.js";
 import { bindStyleLab } from "./style-lab.js";
-import { loadMermaid } from "./mermaid-loader.js";
+import { adaptiveFlowcharts } from "./mermaid-loader.js";
+import { applyDemoDomTranslations, demoMessages, editorTranslations, resolveDemoLocale } from "./i18n.js";
 import "katex/dist/katex.min.css";
 import "./style.css";
 
@@ -24,7 +25,7 @@ const locale = document.querySelector<HTMLSelectElement>("#editor-locale")!;
 const localeStorageKey = "jot-demo.editor-locale";
 try {
   const saved = localStorage.getItem(localeStorageKey);
-  if (saved === "zh-CN" || saved === "en") locale.value = saved;
+  if (saved === "zh-CN" || saved === "en" || saved === "zh-TW" || saved === "ja") locale.value = saved;
 } catch { /* The selector also works without browser storage. */ }
 const dataset = document.querySelector<HTMLSelectElement>("#sample")!;
 const font = document.querySelector<HTMLSelectElement>("#font")!;
@@ -50,16 +51,17 @@ const editor = new MarkdownEditor({
   root,
   mode: "live-preview",
   locale: locale.value,
+  translations: editorTranslations,
   saveImage(file) {
     const destination = `./images/${imageUrls.size + 1}-${encodeURIComponent(file.name || "image")}`;
     imageUrls.set(destination, URL.createObjectURL(file));
-    return { destination, alt: file.name || "图片" };
+    return { destination, alt: file.name || demoMessages(editor.i18n.locale).defaultImageAlt };
   },
   resolveImageSrc: destination => imageUrls.get(destination) ?? sanitizeUrl(destination, true),
   openShortcutSettings: () => shortcutsButton.click(),
   plugins: [
     createMermaidPlugin({
-      enabled: true, load: loadMermaid, theme: "base",
+      enabled: true, ...adaptiveFlowcharts, theme: "base",
       themeVariables(host) {
         const style = getComputedStyle(host);
         const color = (name: string) => style.getPropertyValue(name).trim();
@@ -76,8 +78,8 @@ const editor = new MarkdownEditor({
           clusterBkg: color("--surround"),
           clusterBorder: color("--rule-strong"),
           edgeLabelBackground: color("--paper"),
-          fontFamily: fonts.sans,
-          fontSize: "17px",
+          fontFamily: style.fontFamily,
+          fontSize: style.fontSize,
         };
       },
     }),
@@ -91,11 +93,15 @@ const editor = new MarkdownEditor({
     source: sample("article"),
     syntaxProfile: {
       id: "default", version: 1,
-      enabledExtensions: [{ id: "commonmark-fence-language", version: "1.0.0" }],
+      enabledExtensions: [
+        { id: "commonmark-fence-language", version: "1.0.0" },
+        { id: "html-inline", version: "1.0.0" },
+      ],
     },
   },
   input: { onInputTransaction: () => {
     textPending = editor.value !== editor.confirmedValue;
+    refreshExport?.();
     updateStatus();
   } },
   surface: { renderMath: createLazyKaTeXRenderer(), table: { mode: "adaptive" } },
@@ -118,7 +124,7 @@ const editor = new MarkdownEditor({
   onError: reportError,
 });
 const disposeShortcuts = bindShortcuts(editor);
-bindStyleLab();
+const disposeStyleLab = bindStyleLab(editor);
 const runtime = bindRuntimePanel(editor, root);
 const inspector = document.querySelector<HTMLElement>("#inspector")!;
 const outlinePanel = document.querySelector<HTMLElement>("#outline-panel")!;
@@ -128,13 +134,56 @@ const performancePanel = document.querySelector<HTMLElement>("#performance-panel
 const styleButton = document.querySelector<HTMLButtonElement>("#open-style")!;
 const performanceButton = document.querySelector<HTMLButtonElement>("#open-performance")!;
 const commandsButton = document.querySelector<HTMLButtonElement>("#open-commands")!;
+const exportButton = document.querySelector<HTMLButtonElement>("#open-export")!;
+const exportPanel = document.querySelector<HTMLElement>("#export-panel")!;
 const documentSize = document.querySelector("#document-size")!;
 const fontSize = document.querySelector<HTMLInputElement>("#font-size")!;
-let panel: "style" | "performance" | "outline" | undefined;
+let panel: "style" | "performance" | "outline" | "export" | undefined;
+let exportJob: AbortController | undefined;
+let refreshExport: (() => void) | undefined;
 let outline: { dispose(): void } | undefined;
+let editorOpened = false;
+
+function currentMessages() {
+  return demoMessages(editor.i18n.locale);
+}
+
+function syncThemeButtonLabel(): void {
+  const dark = document.documentElement.dataset["theme"] === "dark";
+  theme.dataset["i18n"] = dark ? "styleThemeLight" : "styleThemeDark";
+  const messages = currentMessages();
+  theme.textContent = dark ? messages.styleThemeLight : messages.styleThemeDark;
+}
+
+function syncInspectorTitle(): void {
+  const messages = currentMessages();
+  document.querySelector("#inspector-title")!.textContent = messages.panelTitles[panel ?? "style"];
+}
+
+function syncDemoLocale(): void {
+  const resolved = resolveDemoLocale(editor.i18n.locale);
+  const messages = demoMessages(resolved);
+  applyDemoDomTranslations(messages, resolved);
+  syncThemeButtonLabel();
+  syncInspectorTitle();
+  if (status.dataset["errorKey"] === "sampleLoadError") {
+    status.textContent = messages.sampleLoadError;
+  } else if (editorOpened) {
+    updateStatus();
+  } else if (!status.hasAttribute("data-error")) {
+    status.dataset["state"] = "loading";
+    status.textContent = messages.statusLoading;
+  }
+}
+
+const stopDemoLocale = editor.i18n.subscribe(syncDemoLocale);
+syncDemoLocale();
 
 function showPanel(next: typeof panel): void {
   const wasHidden = inspector.hidden;
+  exportJob?.abort();
+  exportJob = undefined;
+  refreshExport = undefined;
   panel = next;
   inspector.hidden = next === undefined;
   outlinePanel.hidden = next !== "outline";
@@ -151,7 +200,23 @@ function showPanel(next: typeof panel): void {
   }
   stylePanel.hidden = next !== "style";
   performancePanel.hidden = next !== "performance";
-  document.querySelector("#inspector-title")!.textContent = next === "outline" ? "大纲" : next === "performance" ? "运行数据" : "样式";
+  exportPanel.hidden = next !== "export";
+  exportButton.setAttribute("aria-expanded", String(next === "export"));
+  syncInspectorTitle();
+  if (next === "export") {
+    exportJob = new AbortController();
+    const { signal } = exportJob;
+    const exportStatus = exportPanel.querySelector<HTMLOutputElement>("#export-status")!;
+    exportStatus.value = currentMessages().exportReading;
+    void import("./export-preview.js").then(({ startExport }) => {
+      if (!signal.aborted) refreshExport = startExport(() => editor.value, imageUrls, signal, editor.i18n);
+    }).catch((error: unknown) => {
+      if (!signal.aborted) {
+        exportStatus.value = currentMessages().exportStartFailed;
+        console.error(error);
+      }
+    });
+  }
   styleButton.setAttribute("aria-expanded", String(next === "style"));
   performanceButton.setAttribute("aria-expanded", String(next === "performance"));
   runtime.setVisible(next === "performance");
@@ -173,8 +238,10 @@ performanceButton.addEventListener("click", () => {
   showPanel(panel === "performance" ? undefined : "performance");
   if (panel === "performance") document.querySelector<HTMLButtonElement>("#load-large")!.focus();
 });
+exportButton.addEventListener("click", () => showPanel(panel === "export" ? undefined : "export"));
 function closePanel(): void {
-  const trigger = panel === "outline" ? outlineButton : panel === "performance" ? performanceButton : styleButton;
+  const triggers = { outline: outlineButton, performance: performanceButton, style: styleButton, export: exportButton };
+  const trigger = triggers[panel ?? "style"];
   showPanel(undefined);
   trigger.focus();
 }
@@ -200,7 +267,10 @@ const unsubscribeCommandHint = editor.commands.subscribe(updateCommandHint);
 updateCommandHint();
 editor.subscribe(effect => {
   // 只有文本提交才能改变已确认正文。后台解析和滚动时无需再次比较整份文本。
-  if (effect.documentPatch) textPending = editor.value !== editor.confirmedValue;
+  if (effect.documentPatch) {
+    textPending = editor.value !== editor.confirmedValue;
+    refreshExport?.();
+  }
   if (effect.documentPatch || effect.analysis) updateStatus();
 });
 locale.addEventListener("change", () => {
@@ -253,6 +323,7 @@ theme.addEventListener("click", () => {
   const dark = document.documentElement.dataset["theme"] !== "dark";
   document.documentElement.dataset["theme"] = dark ? "dark" : "light";
   theme.setAttribute("aria-pressed", String(dark));
+  syncThemeButtonLabel();
   void editor.invalidateLayout().catch(reportError);
 });
 mermaid.addEventListener("change", () => {
@@ -264,15 +335,29 @@ headingFold.addEventListener("change", () => {
 editorToolbar.addEventListener("change", () => {
   void editor.setPluginEnabled("toolbar", editorToolbar.checked).catch(reportError);
 });
-load.addEventListener("click", () => {
-  try { clearError(); editor.setValue(sample(dataset.value)); } catch (error) { reportError(error); }
+function selectedSample(): Promise<string> | string {
+  const value = dataset.value;
+  if (value !== "export-report") return sample(value);
+  return fetch(new URL("./samples/engine-technical-note.md", document.baseURI)).then(response => {
+    const type = response.headers.get("content-type") ?? "";
+    if (!response.ok || type.startsWith("text/html")) {
+      const error = new Error(currentMessages().sampleLoadError);
+      (error as Error & { i18nKey?: string }).i18nKey = "sampleLoadError";
+      throw error;
+    }
+    return response.text();
+  });
+}
+load.addEventListener("click", async () => {
+  try { clearError(); editor.setValue(await selectedSample()); } catch (error) { reportError(error); }
 });
-insert.addEventListener("click", () => {
+insert.addEventListener("click", async () => {
   try {
     clearError();
+    const source = await selectedSample();
     const view = editor.input.view;
     // 与多行粘贴使用相同的输入事务，选区替换后光标落在新文本末尾。
-    view.dispatch(view.state.replaceSelection(`\n${sample(dataset.value)}\n`), {
+    view.dispatch(view.state.replaceSelection(`\n${source}\n`), {
       userEvent: "input.paste",
       scrollIntoView: true,
     });
@@ -280,8 +365,11 @@ insert.addEventListener("click", () => {
   } catch (error) { reportError(error); }
 });
 window.addEventListener("beforeunload", () => {
+  exportJob?.abort();
   outline?.dispose();
   disposeShortcuts();
+  disposeStyleLab();
+  stopDemoLocale();
   unsubscribeCommandHint();
   runtime.dispose();
   editor.dispose();
@@ -290,32 +378,48 @@ window.addEventListener("beforeunload", () => {
   worker.terminate();
 });
 void editor.open().then(() => {
+  editorOpened = true;
   mode.disabled = font.disabled = codeWrap.disabled = load.disabled = insert.disabled = mermaid.disabled = headingFold.disabled = false;
   editorToolbar.disabled = false;
   outlineButton.disabled = styleButton.disabled = performanceButton.disabled = commandsButton.disabled = false;
-  shortcutsButton.disabled = false;
+  shortcutsButton.disabled = exportButton.disabled = false;
   updateStatus();
 }).catch(reportError);
 
 function updateStatus(): void {
   if (status.hasAttribute("data-error")) return;
+  const resolved = resolveDemoLocale(editor.i18n.locale);
+  const messages = demoMessages(resolved);
   const analysis = editor.session.adapter.analysis;
-  const label = textPending ? "等待正文确认…"
-    : analysis?.state === "complete" ? "正文已确认"
-    : analysis?.state === "failed" ? "已确认 · 解析失败"
-    : analysis?.state === "cancelled" ? "已确认 · 解析已取消"
-    : "正文已确认 · 语法解析中";
+  const state = textPending ? "pending"
+    : analysis?.state === "complete" ? "complete"
+    : analysis?.state === "failed" ? "failed"
+    : analysis?.state === "cancelled" ? "cancelled"
+    : "parsing";
+  const label = state === "pending" ? messages.statusPending
+    : state === "complete" ? messages.statusSynced
+    : state === "failed" ? messages.statusSyncFailed
+    : state === "cancelled" ? messages.statusSyncCancelled
+    : messages.statusSyncParsing;
+  status.dataset["state"] = state;
   if (status.textContent !== label) status.textContent = label;
-  const lines = `${editor.session.adapter.text.lineCount.toLocaleString()} 行`;
+  const lines = messages.lineCount(editor.session.adapter.text.lineCount.toLocaleString(resolved));
   if (documentSize.textContent !== lines) documentSize.textContent = lines;
 }
 
 function clearError(): void {
   delete status.dataset["error"];
+  delete status.dataset["errorKey"];
 }
 
 function reportError(error: unknown): void {
   status.textContent = error instanceof Error ? error.message : String(error);
   status.dataset["error"] = "true";
+  status.dataset["state"] = "error";
+  if (error instanceof Error && "i18nKey" in error && typeof (error as { i18nKey?: unknown }).i18nKey === "string") {
+    status.dataset["errorKey"] = (error as { i18nKey: string }).i18nKey;
+  } else {
+    delete status.dataset["errorKey"];
+  }
   console.error(error);
 }

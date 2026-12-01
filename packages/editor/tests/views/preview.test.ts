@@ -2,6 +2,7 @@ import { type DocumentId, type RenderNode, type Revision, type Utf16Offset } fro
 import { ProjectionStore, range, Utf16TextModel } from "../../src/adapter/index.js";
 import { mapOffsetThroughEdits, renderNodeKey, replacesMostDocument } from "../../src/components/common/render-utils.js";
 import { RenderNodeTranslator, sanitizeUrl } from "../../src/components/common/dom-renderer.js";
+import { cachedImageMetadata, rememberImageMetadata } from "../../src/components/common/image-metadata.js";
 import { scrollAnchorAdjustment } from "../../src/core/virtual/dom-virtual-list.js";
 import { VirtualAxis } from "../../src/core/virtual/virtual-axis.js";
 import { renderNode } from "./fixtures/render-node.js";
@@ -543,6 +544,19 @@ function shallow_projection_does_not_erase_confirmed_detail(): void {
   apply({ ...detailed, mode: "source", content: { type: "deferred" } });
   equal(store.nodeAt("0", "syntax-children", 0)?.content.type, "deferred");
 }
+function sized_svg_whose_natural_size_tracks_its_viewport_keeps_intrinsic_cache(): void {
+  const ownerDocument = { baseURI: "https://example.test/" } as Document;
+  const source = "diagram.svg";
+  const sized = { ownerDocument, naturalWidth: 120, naturalHeight: 60 } as HTMLImageElement;
+  const original = { ownerDocument, naturalWidth: 300, naturalHeight: 150 } as HTMLImageElement;
+  rememberImageMetadata(sized, source, "aspect-ratio");
+  equal(cachedImageMetadata(ownerDocument, source)?.aspectRatio, 2);
+  equal(cachedImageMetadata(ownerDocument, source)?.width, undefined);
+  rememberImageMetadata(original, source);
+  rememberImageMetadata(sized, source, "aspect-ratio");
+  equal(cachedImageMetadata(ownerDocument, source)?.width, 300);
+}
+
 function assert(condition: boolean, message = "assertion failed"): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -558,6 +572,7 @@ const tests: ReadonlyArray<readonly [string, () => void | Promise<void>]> = [
   ["virtual axis splices preserve unaffected measurements", virtual_axis_splices_preserve_only_unaffected_measurements],
   ["text edits report physical line splices", text_edits_report_physical_line_splices],
   ["translator emits safe semantic DOM", translator_is_semantic_and_never_accepts_unsafe_urls],
+  ["sized SVG does not replace intrinsic resource dimensions", sized_svg_whose_natural_size_tracks_its_viewport_keeps_intrinsic_cache],
   ["sparse nested projections request only missing windows", sparse_projection_store_reports_unloaded_nested_windows],
   ["measured rows preserve the logical scroll anchor", measured_rows_preserve_the_logical_scroll_anchor],
   ["broad replacements clear stale nested projection windows", projection_store_resets_nested_windows_for_broad_replacements],

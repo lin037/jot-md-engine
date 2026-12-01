@@ -564,6 +564,7 @@ fn content_model(kind: &NodeKind) -> ContentModel {
         | NodeKind::EscapedText { .. }
         | NodeKind::SoftBreak
         | NodeKind::HardBreak
+        | NodeKind::InlineBreak
         | NodeKind::TaskMarker { .. }
         | NodeKind::InlineCode { .. }
         | NodeKind::InlineMath { .. }
@@ -696,9 +697,25 @@ fn attributes(
             destination,
             title,
             alt,
+            presentation,
         } => {
             string(&mut result, "destination", destination);
             string(&mut result, "alt", alt);
+            if let Some(presentation) = presentation {
+                boolean(&mut result, "htmlImage", true);
+                for (name, value) in [
+                    ("imageWidth", &presentation.width),
+                    ("imageHeight", &presentation.height),
+                    ("imageMaxWidth", &presentation.max_width),
+                ] {
+                    if let Some(value) = value {
+                        string(&mut result, name, value);
+                    }
+                }
+                if !presentation.classes.is_empty() {
+                    strings(&mut result, "imageClasses", presentation.classes.clone());
+                }
+            }
             if let Some(title) = title {
                 string(&mut result, "title", title);
             }
@@ -763,6 +780,11 @@ fn table_cell_layout_hint(
     }
 
     let range = match &node.kind {
+        NodeKind::InlineBreak
+        | NodeKind::Image {
+            presentation: Some(_),
+            ..
+        } => return (0, 0),
         NodeKind::InlineCode { content_range }
         | NodeKind::InlineMath { content_range, .. }
         | NodeKind::EscapedText { content_range } => *content_range,

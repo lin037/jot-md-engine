@@ -1,0 +1,59 @@
+.export-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.export-fields label { display: grid; gap: 4px; font-size: .85rem; }
+.export-fields select { min-width: 0; }
+.export-preset { grid-column: 1 / -1; }
+.export-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+#export-status { display: block; flex-basis: 100%; color: var(--muted); font-size: .85rem; }
+.export-preview { margin: 14px 0; }
+.export-preview:has(#export-paper:empty) { display: none; }
+.export-preview > figcaption { margin-bottom: 8px; color: var(--muted); font-size: .85rem; }
+#export-paper {
+  box-sizing: border-box;
+  color: #26342e; background: #fff; color-scheme: light;
+}
+@media screen {
+  .export-preview-viewport {
+    position: relative;
+    margin-inline: auto;
+    max-width: var(--export-paper-width);
+    aspect-ratio: var(--export-paper-ratio);
+    overflow: clip;
+    box-shadow: 0 1px 6px #293a3130;
+  }
+  #export-paper {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: var(--export-paper-width);
+    height: var(--export-paper-height);
+    padding: var(--export-paper-inset);
+    transform: scale(var(--export-preview-scale, 1));
+    transform-origin: top left;
+  }
+  #export-paper .print { height: 100%; overflow: clip; column-width: var(--export-column-width); }
+}
+#export-paper .print, #export-paper .print table {
+  font-size: var(--export-font-size);
+  line-height: var(--export-line-height);
+}
+#export-paper .print {
+  column-count: var(--export-columns);
+  column-fill: var(--export-column-fill);
+}
+#export-paper .print h1 { font-size: calc(1.72em * var(--export-heading-scale)); }
+#export-paper .print h2 { font-size: calc(1.35em * var(--export-heading-scale)); }
+#export-paper .print :is(img, figure svg) { max-height: var(--export-media-height); }
+@media print {
+  html:has(#export-panel:not([hidden])), body:has(#export-panel:not([hidden])) { background: white; }
+  body:has(#export-panel:not([hidden])) > .jot-direct-scrollbar { display: none; }
+  .app:has(#export-panel:not([hidden])) { display: block; height: auto; padding: 0; }
+  .app:has(#export-panel:not([hidden])) :is(.app-header, .workbar, .paper-area, .statusbar, .panel-header, #export-settings, .export-preview > figcaption) {
+    display: none;
+  }
+  .app:has(#export-panel:not([hidden])) :is(.workspace, #inspector, #export-panel) {
+    position: static; display: block; width: auto; height: auto; max-height: none;
+    padding: 0; margin: 0; overflow: visible; border: 0; box-shadow: none; background: white;
+  }
+  .export-preview { margin: 0; }
+  #export-paper .print { print-color-adjust: exact; }
+  #export-paper .print a { text-decoration: underline; }
+}

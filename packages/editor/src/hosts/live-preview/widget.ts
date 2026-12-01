@@ -105,6 +105,10 @@ export class LivePreviewWidget extends WidgetType {
     if (this.#element !== undefined) widgetOwners.set(this.#element, other);
   }
 
+  get lineBreaks(): number {
+    return Number(this.#descriptor.kind === "inline-break");
+  }
+
   get estimatedHeight(): number {
     if (!this.#descriptor.block) return -1;
     if (this.#descriptor.inPlaceUpdate === true) {
@@ -227,7 +231,9 @@ export class LivePreviewWidget extends WidgetType {
       beginLivePreviewPointerSelection(view, event, {
         element,
         range: visualRange,
-        offset: current.#descriptor.kind === "image" ? sourceFrom + 2 : offset,
+        offset: current.#descriptor.kind === "image"
+          ? sourceFrom + (element.hasAttribute("data-jot-html-image") ? 1 : 2)
+          : offset,
         ...(["math-block", "inline-math", "image", "thematic-break", "plugin-block"].includes(current.#descriptor.kind)
           ? { opaque: { from: sourceFrom, to: sourceTo } }
           : {}),

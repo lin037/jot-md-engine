@@ -2,7 +2,22 @@
 
 **English** · [简体中文](https://github.com/lin037/jot-md-engine/blob/main/docs/zh-CN/guides/package.md)
 
-A framework-neutral, Rust/WebAssembly-powered Markdown editor component for the browser. CodeMirror 6 handles typing, IME composition, selections, and undo/redo on the main thread, while a Rust engine running inside a Web Worker parses Markdown incrementally and projects only the visible viewport.
+A framework-neutral, Rust/WebAssembly-powered Markdown editor component for the browser. CodeMirror 6 handles typing, IME composition, selections, and undo/redo on the main thread, while a Rust engine running inside a Web Worker parses Markdown incrementally and renders only the visible viewport.
+
+## Contents
+
+- [Installation](#installation)
+- [Quick Start (Vite + TypeScript)](#quick-start-vite--typescript)
+- [Using in React / SPAs](#using-in-react--spas)
+- [Editor Modes, Read-Only & External Updates](#editor-modes-read-only--external-updates)
+- [Optional Plugins & Rich Content](#optional-plugins--rich-content)
+- [Commands, Shortcuts & Focus](#commands-shortcuts--focus)
+- [Images & Links](#images--links)
+- [Internationalization (i18n)](#internationalization-i18n)
+- [Multi-Tab History](#multi-tab-history)
+- [Styling & Layout](#styling--layout)
+- [Events & Subpath Exports](#events--subpath-exports)
+- [Troubleshooting](#troubleshooting)
 
 ## Installation
 
@@ -10,22 +25,22 @@ A framework-neutral, Rust/WebAssembly-powered Markdown editor component for the 
 npm install @jot-md/editor
 ```
 
-Upgrading from the v0.3.1 GitHub download? Switch the dependency to npm and keep your existing `@jot-md/editor` imports.
+> **Browser & bundler requirements**: Requires a modern browser with ES Module Web Workers and WebAssembly, and a bundler that resolves Worker URLs and `.wasm` imports (Vite works out of the box with `worker: { format: "es" }`).
 
 ## Quick Start (Vite + TypeScript)
 
 ### 1. Create a container with an explicit height
 
-The editor uses an internal virtualized scroll container, so its host element must have a bounded height:
+The editor manages its own virtualized scroll viewport, so its mount element must have a bounded height (inside Flex or Grid layouts, also add `min-height: 0`):
 
 ```html
-<div id="editor" style="height: 80vh"></div>
+<div id="editor" style="height: 80vh; min-height: 0;"></div>
 <script type="module" src="/src/main.ts"></script>
 ```
 
 ### 2. Create the Web Worker entry
 
-Create `src/editor.worker.ts` to host the bundled Rust/Wasm engine. Your bundler must support module Workers and resolve `.wasm` assets (in Vite, set `worker: { format: "es" }`):
+Create `src/editor.worker.ts` to host the bundled Rust/Wasm engine. In Vite, set `worker: { format: "es" }` in `vite.config.*`:
 
 ```ts
 import { bootstrapEditorWorker } from "@jot-md/editor/worker";
@@ -55,7 +70,14 @@ const editor = new MarkdownEditor({
     documentId: "note" as DocumentId,
     generation: 1,
     source: "# My Note\n\nStart writing here.\n",
-    syntaxProfile: { id: "default", version: 1, enabledExtensions: [] },
+    syntaxProfile: {
+      id: "default",
+      version: 1,
+      enabledExtensions: [
+        { id: "commonmark-fence-language", version: "1.0.0" },
+        { id: "html-inline", version: "1.0.0" },
+      ],
+    },
   },
   onError: console.error,
 });
@@ -70,12 +92,18 @@ window.addEventListener("pagehide", (event) => {
 });
 ```
 
-- Each `MarkdownEditor` instance expects its own Worker. Call `editor.dispose()` followed by `worker.terminate()` when unmounting in a single-page application.
-- Wait for `await editor.open()` before invoking editing commands.
+**Understanding `session` options:**
+
+- `endpoint`: Each `MarkdownEditor` instance expects its own dedicated `Worker`. When unmounting, always call `editor.dispose()` first, then `worker.terminate()`.
+- `documentId` & `generation`: `documentId` identifies the logical document; `generation` distinguishes separate open lifecycles (`1` for a single lifecycle).
+- `syntaxProfile.enabledExtensions`: Optional built-in dialect extensions:
+  - `commonmark-fence-language` (`1.0.0`): Allows attached language tags on backtick fences like ```` ```ts ```` (without it, Jot expects a space: ```` ``` ts ````).
+  - `html-inline` (`1.0.0`): Renders `<br>` line breaks and single-line `<img>` tags in preview views.
+- Always `await editor.open()` before invoking editing commands or `setValue()`.
 
 ### Saving Safely
 
-`editor.value` reflects the latest optimistic text in CodeMirror, while `editor.confirmedValue` reflects the latest text committed by the Rust/Wasm Worker. Before persisting a document (once any active IME composition finishes), wait for pending input to settle:
+`editor.value` reflects the latest optimistic text in CodeMirror, while `editor.confirmedValue` holds the latest text committed by the Rust/Wasm Worker. Before persisting a document (once any active IME composition finishes), wait for pending input to settle:
 
 ```ts
 await editor.input.settled();
@@ -84,23 +112,84 @@ const markdown = editor.confirmedValue;
 await saveDocument(revision, markdown);
 ```
 
-## Editor Modes
+- Use `editor.input.settled()` when you only need pending edits and IME text committed to the Worker.
+- Use `await editor.settled()` when you also want pending mode switches and viewport renders to finish.
+
+## Using in React / SPAs
+
+Because `MarkdownEditor` mounts directly onto a DOM element and owns a dedicated Web Worker, create and dispose both inside a lifecycle hook (guarding against unmount before `open()` finishes):
+
+```tsx
+import { useEffect, useRef } from "react";
+import { MarkdownEditor, type MarkdownEditorOptions } from "@jot-md/editor";
+
+type DocumentId = MarkdownEditorOptions["session"]["documentId"];
+
+export function NoteEditor({ id, initialSource }: { id: string; initialSource: string }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = hostRef.current;
+    if (!root) return;
+
+    let disposed = false;
+    const worker = new Worker(new URL("./editor.worker.ts", import.meta.url), {
+      type: "module",
+    });
+
+    const editor = new MarkdownEditor({
+      root,
+      mode: "live-preview",
+      session: {
+        endpoint: worker,
+        documentId: id as DocumentId,
+        generation: 1,
+        source: initialSource,
+        syntaxProfile: {
+          id: "default",
+          version: 1,
+          enabledExtensions: [{ id: "commonmark-fence-language", version: "1.0.0" }],
+        },
+      },
+      onError: console.error,
+    });
+
+    void editor.open().catch((error) => {
+      if (!disposed) console.error(error);
+    });
+
+    return () => {
+      disposed = true;
+      editor.dispose();
+      worker.terminate();
+    };
+  }, [id]);
+
+  return <div ref={hostRef} style={{ height: "100%", minHeight: 0 }} />;
+}
+```
+
+## Editor Modes, Read-Only & External Updates
 
 | Mode | Description |
 | --- | --- |
 | `live-preview` | Inline rich editing in a single pane. The active block reveals raw syntax while tables remain editable in place. |
 | `split` | Default mode. Side-by-side CodeMirror source on the left and a rendered surface on the right (controlled by `surfaceMode`). |
-| `source` | Plain CodeMirror Markdown source editor. |
+| `source` | CodeMirror Markdown source editor with syntax highlighting inside code and formula blocks. |
 | `preview` | Read-only virtualized Markdown preview. |
 | `pretext` | Diagnostic layout view rendering estimated block heights prior to DOM measurement. |
 
-Switch modes at runtime with `await editor.setMode("live-preview")`, lock editing with `editor.setReadOnly(true)`, or replace the entire document externally with `editor.setValue(markdown)`.
+- **Switch modes**: `await editor.setMode("live-preview")` (or `await editor.setSurfaceMode("pretext")` in `split` mode).
+- **Lock editing**:
+  - `editor.setReadOnly(true)` (or `input: { readOnly: true }`) keeps the CodeMirror selection/search active while blocking edits; `editor.canEdit` reflects whether the editor is currently editable.
+  - `mode: "preview"` mounts only the read-only virtualized preview pane without CodeMirror input.
+- **Replace the document externally**: Call `editor.setValue(markdown)` after `open()`.
 
 ## Optional Plugins & Rich Content
 
 ### Math (KaTeX)
 
-Use the lazy renderer (loads KaTeX on first math block/inline formula) or the eager renderer, and pass it to `surface.renderMath` (also shared with `livePreview` unless overridden):
+Use the lazy renderer (loads KaTeX on the first visible formula) or the eager renderer, and pass it to `surface.renderMath` (shared with `livePreview` unless `livePreview.renderMath` is specified separately):
 
 ```ts
 import { MarkdownEditor } from "@jot-md/editor";
@@ -116,19 +205,29 @@ const editor = new MarkdownEditor({
 });
 ```
 
-For KaTeX, import `@jot-md/editor/math.css` alongside the default editor styles. If you set `installStyles: false`, import `@jot-md/editor/styles.css` for both.
+Import `@jot-md/editor/math.css` alongside the default injected editor styles (it includes KaTeX CSS and font assets). If you set `installStyles: false`, import `@jot-md/editor/styles.css` to load both core and KaTeX styles together.
 
 ### Mermaid Diagrams
 
-`createMermaidPlugin` renders `mermaid` fenced code blocks lazily. Supply your own `load` function so Mermaid is never bundled unless you use it:
+Install the optional peers to enable width-aware flowcharts. Mermaid loads when the first diagram renders.
+
+```sh
+pnpm add mermaid@^11.17.2 @mermaid-js/layout-elk@0.2.3 elkjs@^0.9.3
+```
 
 ```ts
 import { createMermaidPlugin } from "@jot-md/editor/mermaid";
+import { adaptiveFlowcharts } from "@jot-md/editor/mermaid/elk";
 
 const mermaidPlugin = createMermaidPlugin({
-  load: () => import("mermaid"),
+  ...adaptiveFlowcharts,
+  theme: "neutral",       // or (element) => isDark ? "dark" : "default"
 });
 ```
+
+Diagrams fit the content width without horizontal scrolling. Linear flowcharts can wrap into rows or columns, and vertical branches can fold where a single edge connects two stages. Diagrams retain their natural font size when the layout fits. An explicit layout in the diagram takes precedence. To use Mermaid’s default layout, supply `load: () => import("mermaid")` instead of the preset.
+
+You can also pass `themeVariables` (best paired with `theme: "base"`), `maxSourceLength` (default `50_000`), `cacheMaxEntries`, and `cacheMaxBytes`.
 
 ### Heading Folding
 
@@ -202,7 +301,9 @@ All formatting, block structure, table, search, and view operations go through `
 
 </details>
 
-## Images
+## Images & Links
+
+### Images
 
 Provide `saveImage` to persist pasted or picked image files (for example, uploading to object storage or writing to disk) and `resolveImageSrc` to map Markdown destinations to browser-loadable URLs:
 
@@ -225,6 +326,19 @@ editor.insertImage({ destination: "./images/diagram.png", alt: "Architecture" })
 ```
 
 Multiple pasted or picked images are inserted inline in order, separated by spaces, preserving list, quote, and table cell structure with a single undo step. If any upload fails or is aborted, none of the images in that batch are inserted.
+
+### Intercepting Link Clicks
+
+Pass `surface: { onLink(url, event) { ... } }` (also shared with `livePreview` unless `livePreview.onLink` is provided) to handle clicks on external links or internal note links:
+
+```ts
+surface: {
+  onLink(url, event) {
+    event.preventDefault();
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+}
+```
 
 ## Internationalization (i18n)
 
@@ -276,13 +390,15 @@ await editor.setTheme({
 });
 ```
 
-Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line height, and padding so that off-screen height estimation stays aligned with rendered DOM lines. After loading custom web fonts, call `await editor.invalidateLayout()`. See [Theming & Layout](../../docs/guides/theming.md) for all CSS variables and selectors.
+Syntax highlighting is built in and uses the code fence's language label. Set CSS variables such as `--jot-syntax-keyword` on the editor mount element to customize the shared palette. See [syntax highlighting colors](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md#syntax-highlighting-colors).
+
+Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line height, and padding so that off-screen height estimation stays aligned with rendered DOM lines. After loading custom web fonts, call `await editor.invalidateLayout()`. See [Theming & Layout](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md) for all CSS variables and selectors.
 
 ## Events & Subpath Exports
 
 | Need | API |
 | --- | --- |
-| Confirmed Markdown changes | `editor.onDocumentChange(({ value, revision, patch }) => ...)` |
+| Confirmed Markdown changes | `editor.onDocumentChange(({ value, revision, patch }) => ...)` (fires on revisions where `revision !== baseRevision`) |
 | Executed commands | `editor.onCommandExecuted(({ id, userEvent }) => ...)` |
 | Local input transactions | `input.onInputTransaction` |
 | Session effects & diagnostics | `editor.subscribe(...)`, `editor.events.subscribe(...)`, `observability.onOperation` |
@@ -300,6 +416,7 @@ Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line heigh
 | `@jot-md/editor/outline` | `mountOutline`, `createOutlinePlugin` |
 | `@jot-md/editor/heading-fold` | `createHeadingFoldPlugin` |
 | `@jot-md/editor/mermaid` | `createMermaidPlugin` |
+| `@jot-md/editor/mermaid/elk` | `adaptiveFlowcharts` preset and lazy `loadMermaid` loader |
 | `@jot-md/editor/math` · `/math/lazy` | `createKaTeXRenderer`, `createLazyKaTeXRenderer` |
 | `@jot-md/editor/component` · `/commands` · `/table` | Component, command registry, and table command exports |
 | `@jot-md/editor/adapter` · `/source` · `/preview` · `/render` · `/observability` | Low-level session, hosts, runtime, and telemetry |
@@ -329,8 +446,16 @@ export default {
 };
 ```
 
+## Troubleshooting
+
+- **The editor has 0 height or virtual scrolling stops working**: Ensure the `#editor` container has an explicit height (and `min-height: 0` inside Flex/Grid parents) so internal scrolling stays inside the editor rather than expanding the outer page.
+- **Code fences like ```` ```ts ```` render as plain text instead of code blocks**: Add `{ id: "commonmark-fence-language", version: "1.0.0" }` to `session.syntaxProfile.enabledExtensions`. Without it, backtick fences require a space after the backticks (```` ``` ts ````).
+- **Math formulas show raw LaTeX or unstyled symbols**: Pass `surface: { renderMath: createLazyKaTeXRenderer() }` and import `@jot-md/editor/math.css` (or `@jot-md/editor/styles.css` when `installStyles: false`).
+- **`editor.confirmedValue` misses the last keystroke right after typing**: Call `await editor.input.settled()` before reading `editor.confirmedValue` for saving.
+- **Worker or `.wasm` fails to load in Vite**: Verify `worker: { format: "es" }` is set in `vite.config.*` and that `editor.worker.ts` is loaded via `new Worker(new URL("./editor.worker.ts", import.meta.url), { type: "module" })`.
+
 ## Further Reading
 
-- [Editor Interaction & Configuration](../../docs/guides/editor.md)
-- [Markdown Dialect & Extensions](../../docs/guides/markdown.md)
-- [Theming & Layout Customization](../../docs/guides/theming.md)
+- [Editor Interaction & Configuration](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/editor.md)
+- [Markdown Dialect & Extensions](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/markdown.md)
+- [Theming & Layout Customization](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md)

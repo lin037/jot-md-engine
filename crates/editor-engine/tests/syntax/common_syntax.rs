@@ -645,6 +645,48 @@ fn inline_code_link_and_image_are_protected_structures() {
 }
 
 #[test]
+fn pasted_table_accepts_short_alignment_cells() {
+    let source = r#"| **is_VLM** | **新一级意图** | **新一级意图_en** | **新二级意图** | **现网对应链路** | **合版对应链路** |
+| - | - | - | - | - | - |
+|  | 知识问答 | Knowledge_QA | 常规 | 知识问答分支 | work agent -10月 |
+| 富信息化回答 | 富信息化分支 | work agent -12月 |   |   |   |
+| 地图 | 地图（独立链路，后面merge到富信息化） | work agent -12月 |   |   |   |
+| 解题答疑 | Solve_Reasoning | - | 教育 | work agent -12月 |   |
+| 多模态生成 | Generation | 文生图 | 创作agent | work agent -12月 |   |"#;
+    let syntax = parse_syntax(source);
+    let table = syntax.block(0).unwrap();
+    assert_eq!(
+        table.kind,
+        NodeKind::Table {
+            alignments: vec![TableAlignment::None; 6]
+        }
+    );
+    assert_eq!(syntax.block_count(), 1);
+    assert_eq!(table.children.len(), 6);
+    let aligned = parse_syntax("| A | B | C |\n| :- | -: | :-: |\n| - | - | - |");
+    assert_eq!(
+        aligned.block(0).unwrap().kind,
+        NodeKind::Table {
+            alignments: vec![
+                TableAlignment::Left,
+                TableAlignment::Right,
+                TableAlignment::Center
+            ],
+        }
+    );
+    for invalid in [
+        "| A | B |\n| - |",
+        "| A | B |\n| : | - |",
+        "| A | B |\n| -x | - |",
+    ] {
+        assert!(!matches!(
+            parse_syntax(invalid).block(0).unwrap().kind,
+            NodeKind::Table { .. }
+        ));
+    }
+}
+
+#[test]
 fn table_needs_pipes_on_every_consumed_row() {
     let syntax = parse_syntax("name | value\n:--- | ---:\n**a** | 1\nmissing pipe\nb | 2");
     assert_eq!(syntax.block_count(), 3);
@@ -826,5 +868,126 @@ fn editing_tilde_and_bracket_delimiters_agrees_with_full_parse() {
             incremental.reparsed_range
         );
         assert_same_syntax(&incremental.snapshot, &full);
+    }
+}
+
+fn html_compatibility_profile() -> CompiledSyntaxProfile {
+    CompiledSyntaxProfile::compile(SyntaxProfile {
+        enabled_extensions: vec![ExtensionVersion {
+            id: "html-inline".into(),
+            version: "1.0.0".into(),
+        }],
+        ..Default::default()
+    })
+}
+
+#[test]
+fn html_inline_breaks_preserve_source_rows_and_ranges() {
+    let source = "甲😀<br><BR ><br/>乙</br> \\<br> `<br>`\n\n- 项目<br />续行\n\n| A | B |\n| --- | --- |\n| 甲<br/>乙 | 正常 |";
+    let text = TextBuffer::from_source(source);
+    let syntax = parse(&text, &html_compatibility_profile()).unwrap();
+    let breaks: Vec<_> = syntax
+        .nodes()
+        .iter()
+        .filter(|node| node.kind.wire_name() == "inline-break")
+        .map(|node| text.slice(node.source_range).unwrap())
+        .collect();
+    assert_eq!(breaks, ["<br>", "<BR >", "<br/>", "<br />", "<br/>"]);
+    assert_eq!(syntax.block_count(), parse_syntax(source).block_count());
+    assert_eq!(
+        syntax
+            .nodes()
+            .iter()
+            .filter(|node| matches!(node.kind, NodeKind::TableRow { .. }))
+            .count(),
+        2
+    );
+    assert!(
+        parse_syntax(source)
+            .nodes()
+            .iter()
+            .all(|node| node.kind.wire_name() != "inline-break")
+    );
+}
+
+#[test]
+fn html_inline_image_preserves_attributes_and_table_boundaries() {
+    let source = "| A | B |\n| --- | --- |\n| <IMG SRC='./logo.svg?a=1&amp;b=2' alt='A\\|B' width=120 style=\"width: 50%; max-width: 100%; height: auto; position: fixed\" class='badge jot-table-cell'> | 正常 |";
+    let text = TextBuffer::from_source(source);
+    let syntax = parse(&text, &html_compatibility_profile()).unwrap();
+    let image = syntax
+        .nodes()
+        .iter()
+        .find(|node| matches!(node.kind, NodeKind::Image { .. }))
+        .expect("image in table");
+    assert!(
+        matches!(&image.kind, NodeKind::Image { destination, alt, .. } if destination == "./logo.svg?a=1&b=2" && alt == "A|B")
+    );
+    assert!(text.slice(image.source_range).unwrap().starts_with("<IMG "));
+    let NodeKind::Image {
+        presentation: Some(presentation),
+        ..
+    } = &image.kind
+    else {
+        panic!("missing image presentation");
+    };
+    assert_eq!(presentation.width.as_deref(), Some("50%"));
+    assert_eq!(presentation.max_width.as_deref(), Some("100%"));
+    assert_eq!(presentation.height, None);
+    assert_eq!(presentation.classes, ["badge", "jot-table-cell"]);
+
+    assert_eq!(
+        syntax
+            .nodes()
+            .iter()
+            .filter(|node| matches!(node.kind, NodeKind::TableCell { .. }))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn html_inline_incremental_matches_full_parse() {
+    let profile = html_compatibility_profile();
+    for (source, token, replacement) in [
+        ("前😀<br后\n\n尾", "<br", "<br>"),
+        ("- 项目<br/>续行\n- 下一项", "<br/>", "<br"),
+        (
+            "| A | B |\n| --- | --- |\n| 甲😀<br>乙 | 状态 |\n| 后续 | 正常 |",
+            "<br>",
+            "<br />",
+        ),
+        (
+            "| A | B |\n| --- | --- |\n| <img src='a.png' width='90'> | 正常 |",
+            "90",
+            "120",
+        ),
+    ] {
+        let start = source.find(token).unwrap();
+        let after = format!(
+            "{}{replacement}{}",
+            &source[..start],
+            &source[start + token.len()..]
+        );
+        let from = source[..start].encode_utf16().count() as u32;
+        let change = ChangedTextRange {
+            before: TextRange::new(from, from + token.encode_utf16().count() as u32),
+            after: TextRange::new(from, from + replacement.encode_utf16().count() as u32),
+        };
+        let previous = TextBuffer::from_source(source);
+        let updated = TextBuffer::from_source(&after);
+        let baseline = parse(&previous, &profile).unwrap();
+        let incremental = reparse_change(
+            &baseline,
+            &previous,
+            &updated,
+            change,
+            token,
+            replacement,
+            &profile,
+        )
+        .unwrap();
+        let expected = parse(&updated, &profile).unwrap();
+        assert_same_syntax(&incremental.snapshot, &expected);
     }
 }

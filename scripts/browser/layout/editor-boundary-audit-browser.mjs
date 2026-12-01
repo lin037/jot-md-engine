@@ -249,7 +249,7 @@ try {
   }
   const mixedInline='| A | B |\n| --- | --- |\n| [link](https://example.test) | a $x^2$ z |';
   for(const [label,column,offset,selector,edge] of [
-    ['link-destination',0,mixedInline.indexOf('example'), '[data-jot-kind="text"]','end'],
+    ['link-destination',0,mixedInline.indexOf('example'), '[data-jot-table-link-source]','source'],
     ['opaque-math',1,mixedInline.indexOf('x^2')+1, '[data-jot-kind="inline-math"]','start'],
   ]){
     await load(mixedInline);
@@ -259,18 +259,19 @@ try {
       console.error('mixed caret focus diagnostic',label,await c.evaluate(`({url:location.href,active:document.activeElement?.outerHTML?.slice(0,500),table:document.querySelector('.jot-table-grid-body')?.outerHTML?.slice(0,1500)})`).catch(String));throw error;
     }
     await c.evaluate(`editor.input.setSelection(${offset})`);await frame();
-    const geometry=await c.evaluate(`(()=>{const cell=document.querySelector('.jot-table-grid-body .jot-table-cell[data-jot-column-index="${column}"]'),item=cell.querySelector(${JSON.stringify(selector)}),r=item?.getBoundingClientRect();return{actual:cell.getBoundingClientRect().left+parseFloat(cell.style.getPropertyValue('--jot-live-table-caret-inline-start')),expected:r?.[${JSON.stringify(edge==='start'?'left':'right')}],html:cell.innerHTML}})()`);
+    const geometry=await c.evaluate(`(()=>{const cell=document.querySelector('.jot-table-grid-body .jot-table-cell[data-jot-column-index="${column}"]'),item=cell.querySelector(${JSON.stringify(selector)}),r=item?.getBoundingClientRect();let expected=r?.[${JSON.stringify(edge==='start'?'left':'right')}];if(${JSON.stringify(edge)}==='source'){const caret=new Range();caret.setStart(item.firstChild,${offset}-Number(item.dataset.jotSourceFrom));caret.collapse(true);expected=caret.getBoundingClientRect().left}return{actual:cell.getBoundingClientRect().left+parseFloat(cell.style.getPropertyValue('--jot-live-table-caret-inline-start')),expected,html:cell.innerHTML}})()`);
     results.push({case:`table-mixed-caret-${label}`,geometry});
-    if(!diagnostic)assert(Math.abs(geometry.actual-geometry.expected)<1.5,`the ${label} caret maps to its semantic edge: ${JSON.stringify(geometry)}`);
+    if(!diagnostic)assert(Math.abs(geometry.actual-geometry.expected)<1.5,`the ${label} caret maps to its visible source position: ${JSON.stringify(geometry)}`);
   }
+  const linkModifier=await c.evaluate("/Mac|iPhone|iPad/u.test(navigator.platform) ? 4 : 2");
   for(const mode of ['live-preview','split','preview']){
     const address=`http://127.0.0.1:${port}/?jot-link=${mode}`;
     await load(`开头\n\n[正文链接](${address}-inline)\n\n| A | B |\n| --- | --- |\n| [单元格链接](${address}-cell) | b |`);
     await c.evaluate(`editor.setMode(${JSON.stringify(mode)})`);await select(0);await c.evaluate('editor.settled()');
     for(const location of ['inline','cell']){
       const href=address+'-'+location, previousUrl=await c.evaluate('window.location.href');
-      const point=await c.evaluate(`(()=>{const a=document.querySelector('a[href="${href}"]');const range=new Range();range.selectNodeContents(a);const r=range.getClientRects()[0];const x=r.left+r.width/2,y=r.top+r.height/2;return{x,y,target:a.target,rel:a.rel,hit:document.elementFromPoint(x,y)?.outerHTML?.slice(0,180)}})()`);
-      for(const type of ['mousePressed','mouseReleased'])await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x:point.x,y:point.y});
+      const point=await c.evaluate(`(()=>{const a=document.querySelector('a[href="${href}"]');const range=new Range();range.selectNodeContents(a);const r=range.getClientRects()[0];const x=r.left+r.width/2,y=r.top+r.height/2;return{x,y,editMode:!!a.closest('.jot-live-preview-content'),target:a.target,rel:a.rel,hit:document.elementFromPoint(x,y)?.outerHTML?.slice(0,180)}})()`);
+      for(const type of ['mousePressed','mouseReleased'])await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x:point.x,y:point.y,modifiers:point.editMode?linkModifier:0});
       let opened;
       for(let i=0;i<30&&!opened;i++){
         opened=(await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(r=>r.json())).find(page=>page.type==='page'&&page.url===href);

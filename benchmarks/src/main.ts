@@ -1,5 +1,7 @@
 import { FRONTEND_REQUEST_ID_MAX, PROTOCOL_VERSION, type DocumentId, type ResponseEnvelope, type Revision } from "@jot-md/editor-protocol";
 
+import { isLifecycleScenario, prepareLifecycle, type LifecycleScenario } from "./document-lifecycle.js";
+
 import { MarkdownEditor } from "../../packages/editor/src/index.js";
 
 type Scenario = "open" | "insert" | "paste" | "drop" | "typing" | "replace" | "scroll" | "cursor-insert" | "paste-paragraph" | "find-next" | "undo" | "redo" | keyof typeof replacements;
@@ -28,6 +30,7 @@ interface Timing {
 const root = document.querySelector<HTMLElement>("#editor")!;
 let dispose = () => {};
 let finish: Promise<Timing>;
+let lifecycle: Awaited<ReturnType<typeof prepareLifecycle>>;
 let paste: () => void;
 let replaceAll: () => void;
 let runCommand: () => void;
@@ -37,6 +40,8 @@ Object.assign(window, {
   benchmark: {
     prepare,
     finish: () => finish,
+    retryFirstInput: () => lifecycle.retryIfDropped(),
+    finishLifecycle: (retried: boolean) => lifecycle.finish(retried),
     paste: () => paste(),
     replaceAll: () => replaceAll(),
     runCommand: () => runCommand(),
@@ -49,8 +54,17 @@ function isBulkReplacement(scenario: Scenario): scenario is keyof typeof replace
   return Object.hasOwn(replacements, scenario);
 }
 
-async function prepare(scenario: Scenario, fixture: string) {
+async function prepare(scenario: Scenario | LifecycleScenario, fixture: string) {
   dispose();
+  if (isLifecycleScenario(scenario)) {
+    lifecycle = await prepareLifecycle(root, scenario, fixture, verifySavedRevision);
+    dispose = lifecycle.dispose;
+    return;
+  }
+  return prepareExisting(scenario, fixture);
+}
+
+async function prepareExisting(scenario: Scenario, fixture: string) {
   root.replaceChildren();
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   const abort = new AbortController();

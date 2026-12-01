@@ -107,7 +107,7 @@ function tableRowSamples(
           const display = numberAttribute(cell, "displayColumns");
           const unbreakable = numberAttribute(cell, "maxUnbreakableColumns");
           return {
-            text: context.semanticText(cell, 2_048).trim(),
+            text: context.semanticText(cell, 2_048),
             ...(display === undefined ? {} : { displayColumns: display }),
             ...(unbreakable === undefined
               ? {}
@@ -119,7 +119,7 @@ function tableRowSamples(
   }
   const rows = sourceStats.preview
     .split("\n")
-    .filter((line) => line.includes("|") && !/^\s*\|?\s*:?-{3,}/u.test(line));
+    .filter((line, index) => index !== 1 && line.includes("|"));
   return selectTableSamples(
     rows.map((line) => tableRowCells(line, 0).map(cell => ({ text: line.slice(cell.from, cell.to) }))),
     limit,
