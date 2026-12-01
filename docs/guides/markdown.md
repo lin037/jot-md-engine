@@ -2,7 +2,13 @@
 
 **English** · [简体中文](../zh-CN/guides/markdown.md)
 
-Jot implements a fast, predictable Markdown dialect designed for line-oriented incremental editing and clean source preservation. Most standard Markdown and GFM constructs work as expected, with a few explicit rules around physical lines, code fences, block quotes, and list continuations.
+Jot implements a fast, predictable Markdown dialect designed for line-oriented incremental editing and clean source preservation. Most standard CommonMark and GFM constructs work out of the box, with three explicit rules to keep in mind when migrating existing documents.
+
+> **3 Key Differences from Standard CommonMark / GFM**
+>
+> 1. **Fenced code languages**: Backtick fences default to requiring a space before the language name (` ``` ts `). Add `{ id: "commonmark-fence-language", version: "1.0.0" }` to `session.syntaxProfile.enabledExtensions` if your documents use standard ` ```ts ` fences.
+> 2. **Physical-line paragraphs**: Each normal line is a separate paragraph, and Setext headings (`---` beneath text) are not used (`---` parses as a thematic break).
+> 3. **Line-prefixed block quotes**: Every physical line inside a block quote must carry its own `>` prefix (lazy continuation lines without `>` exit the quote).
 
 ## Supported Syntax
 
@@ -19,9 +25,11 @@ Jot implements a fast, predictable Markdown dialect designed for line-oriented i
 
 ## Inline HTML Compatibility
 
-Enable `{ id: "html-inline", version: "1.0.0" }` in `session.syntaxProfile.enabledExtensions`. The extension recognizes `<br>`, `<br >`, `<br/>` and `<br />` as visual line breaks, including within table cells. Tag names are case-insensitive. Single-line `<img>` supports `src`, `alt`, `title`, `width`, `height`, `class` and scalar `style` declarations. The supported size properties are `width` and `max-width` in pixels or percentages, and `height` in pixels or `auto`. The tag can be up to 16 KiB.
+Enable `{ id: "html-inline", version: "1.0.0" }` in `session.syntaxProfile.enabledExtensions`. The extension recognizes `<br>`, `<br >`, `<br/>` and `<br />` as visual line breaks, including within table cells. Tag names are case-insensitive.
 
-Hosts can target a class such as `badge` with `.jot-image[data-jot-image-class~="badge"]`. Inside a pipe table, write `\|` or `&#124;` for a literal pipe in an attribute. Source mode and saved files retain the original tags.
+Single-line `<img>` tags support `src`, `alt`, `title`, `width`, `height`, `class`, and scalar `style` declarations. Supported size properties are `width` and `max-width` in pixels or percentages, and `height` in pixels or `auto`. Each tag can be up to 16 KiB.
+
+Hosts can target a class such as `badge` with `.jot-image[data-jot-image-class~="badge"]`. Inside a pipe table, write `\|` or `&#124;` for a literal pipe in an attribute. Source mode and saved files always retain the original HTML tags.
 
 ## Key Design Differences
 

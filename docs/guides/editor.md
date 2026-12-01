@@ -4,9 +4,14 @@
 
 This guide covers how `MarkdownEditor` behaves across modes, keyboard shortcuts, search, tables, heading folding, document outline, focus management, and persistence. For installation and plugin setup, see the [Package Guide](../../packages/editor/README.md).
 
-## Modes
+## Modes & Read-Only State
 
-`MarkdownEditor` defaults to `split` mode (CodeMirror source on the left, rendered surface on the right). Set `mode: "live-preview"` to edit rendered Markdown in place within a single pane, `mode: "source"` for plain Markdown source, or `mode: "preview"` for a read-only virtualized view.
+`MarkdownEditor` defaults to `split` mode (CodeMirror source on the left, rendered surface on the right, configured by `surfaceMode`).
+
+- `await editor.setMode("live-preview")` switches between `"live-preview"`, `"split"`, `"source"`, `"preview"`, and `"pretext"`.
+- `await editor.setSurfaceMode("pretext")` changes the right-hand surface in `split` mode.
+- `editor.setReadOnly(true)` (or `input: { readOnly: true }`) blocks edits while keeping CodeMirror selection and search active (`editor.canEdit` reports whether editing is allowed). Use `mode: "preview"` when you want a read-only rendered view with no CodeMirror input pane.
+- `editor.setValue(markdown)` replaces the entire document externally after `await editor.open()`.
 
 ## Keyboard Shortcuts & Search
 
@@ -44,13 +49,13 @@ editor.commands.configureShortcuts({
 });
 ```
 
-The editor checks for conflicts before applying changes. To remember user shortcuts, save the overrides you pass to `configureShortcuts` and apply them again when reopening the editor.
+The editor checks for conflicts before applying changes. To remember user shortcuts across sessions, persist the overrides you pass to `configureShortcuts` and reapply them when creating the next editor instance.
 
 ## Lists, Tasks & Images
 
 - **Task lists**: Toggle task markers with `Ctrl+Shift+9` (`format.task-list`). When the cursor is on a task item or its continuation lines, toggle completion with `⌘⌥Enter` / `Ctrl+Alt+Enter` (`task.toggle-checked`) or click the checkbox directly in Live Preview.
 - **Ordered list renumbering**: Run `list.renumber` (via command palette or the toolbar's More menu) inside an ordered list to normalize consecutive numbers starting from the first item's number (for example `9) A / 2) B / 2) C` becomes `9) A / 10) B / 11) C`) while preserving delimiters and nested items as one undo step.
-- **Images**: Configure `saveImage` on `MarkdownEditorOptions` to persist pasted or picked image files and return a durable destination string. See [Images](../../packages/editor/README.md#images).
+- **Images**: Configure `saveImage` and `resolveImageSrc` on `MarkdownEditorOptions` to persist pasted or picked image files and map saved destinations to loadable URLs. See [Images](../../packages/editor/README.md#images).
 
 ## Tables
 
@@ -67,13 +72,29 @@ Tables are backed by Markdown pipe syntax and can be edited directly in place in
 
 ### Column Width Strategies & Persistence
 
-Configure column sizing via `surface.table.mode` (shared with Live Preview unless `livePreview.table` is set separately):
+Configure column sizing via `surface.table` (shared with Live Preview unless `livePreview.table` is set separately):
 
-- `"content"` (default): Sizes columns based on cell content. Use `fillRatio` to specify a minimum share of container width.
-- `"adaptive"`: Distributes column widths proportionally to fit the container width.
-- `"fixed"`: Uses explicit widths provided by the host.
+- `"content"` (default): Sizes columns based on cell content. Optional `fillRatio` (greater than `0`) guarantees a minimum share of the container width, giving extra space primarily to columns that benefit from wrapping.
+- `"adaptive"`: Distributes column widths to fit the container width.
+- `"fixed"`: Uses explicit widths provided by the host without automatic content measurement.
 
-Because Markdown files store only cell text and alignments, user-dragged column widths are editor layout metadata. To persist resized columns across file reopens, provide `resolveTableKey` and `onLayoutChange` (which emits `widths` and `pinnedColumns`), then restore them via `resolveColumnWidths` (numeric pixel values for pinned columns, `"auto"` for flexible columns).
+Because Markdown files store only cell text and alignments, user-dragged column widths (`resizableColumns`) are editor layout metadata. To persist resized columns across file reopens, provide `resolveTableKey`, `onLayoutChange`, and `resolveColumnWidths` (numeric pixel values for pinned columns, `"auto"` for flexible columns):
+
+```ts
+surface: {
+  table: {
+    mode: "adaptive",
+    resolveTableKey: ({ sourceRange, columnCount }) =>
+      `${sourceRange.from}:${columnCount}`,
+    onLayoutChange(snapshot) {
+      saveTableLayout(snapshot.tableId, snapshot.widths, snapshot.pinnedColumns);
+    },
+    resolveColumnWidths(tableId, columnCount) {
+      return loadTableLayout(tableId, columnCount); // e.g. [220, "auto", 140]
+    },
+  },
+}
+```
 
 ## Focus Navigation
 
@@ -91,7 +112,7 @@ editor.commands.configureShortcuts({
 - When the **toolbar** is focused, use `←`/`→`, `Home`/`End`, and `Enter` or `Space` to activate buttons.
 - Returning focus to the editor (`focus.editor`) restores the active cursor/selection in edit modes or focuses the scroll viewport in preview mode.
 
-You can also register custom panels using `editor.registerFocusTarget("focus.<name>", containerElement)`.
+To include your own side panels in the same shortcut system, call `editor.registerFocusTarget("focus.<name>", scopeElement, () => targetElement)`. It listens for focus shortcuts within `scopeElement`, focuses the returned element, and returns an unregister function (also cleaned up automatically on `editor.dispose()`).
 
 ## Heading Folding
 
@@ -109,7 +130,7 @@ await saveToHost(revision, markdown);
 ```
 
 - Only mark the document as clean/saved if the document has not changed further while `saveToHost` was running.
-- Both values use LF (`\n`). To recover the original line endings, read `lineEndings` from the [protocol snapshot](../architecture/protocol.md#request--response-envelopes).
+- Both `value` and `confirmedValue` use LF (`\n`). To recover the original per-line endings, read `lineEndings` from the [protocol snapshot](../architecture/protocol.md#request--response-envelopes).
 - On unmount, call `editor.dispose()` followed by `worker.terminate()`.
 
 For CSS variables, typography metrics, and safe styling rules, see [Theming & Layout Customization](theming.md).

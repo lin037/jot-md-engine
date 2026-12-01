@@ -2,7 +2,10 @@
 
 [English](../../guides/theming.md) · **简体中文**
 
-Jot 支持通过 CSS 变量定制配色与大纲外观，并提供统一的布局 API，在源码、即时预览、只读预览以及离屏高度估算之间同步字体、行高与间距配置。
+Jot 将外观与排版样式划分为两类职责：
+
+- **配色与视觉主题**：通过 `--jot-*` CSS 变量或 `theme.colors` / `setTheme({ colors })` 定制。
+- **字号、行高与间距**：通过 `theme.layout` / `setLayoutStyle(...)` 统一设置，使真实 DOM 渲染与离屏高度估算始终保持一致。
 
 ## 宿主容器配置
 
@@ -17,6 +20,17 @@ Jot 支持通过 CSS 变量定制配色与大纲外观，并提供统一的布�
   --jot-link-color: #086c60;
   --jot-quote-border: #80a79e;
   --jot-code-background: #edf1ee;
+}
+
+.notes-editor[data-theme="dark"] {
+  color-scheme: dark;
+  --jot-background: #1f2522;
+  --jot-text-color: #e6ebe3;
+  --jot-link-color: #8fd3b5;
+  --jot-quote-background: #27322c;
+  --jot-quote-border: #5f786a;
+  --jot-code-background: #28302b;
+  --jot-selection-background: #385547;
 }
 
 .notes-editor .jot-md-heading { color: #183e36; }
@@ -69,7 +83,9 @@ await editor.setLayoutStyle({
 - 通过 `surface.resolveImageMetadata` 提前提供图片宽高或宽高比，可避免图片加载引起的滚动跳动。
 - 完整类型定义见 [theme.ts](../../../packages/editor/src/component/theme.ts) 与 [options.ts](../../../packages/editor/src/layout/pretext/options.ts)。
 
-## 文档大纲样式
+## 大纲、工具栏与折叠按钮样式
+
+### 文档大纲
 
 为大纲容器添加自定义 class（如 `.notes-outline`）。大纲继承容器的字体与文本颜色，并支持以下 CSS 变量：
 
@@ -86,16 +102,21 @@ await editor.setLayoutStyle({
 
 如需修改大纲行高，可在调用 `mountOutline` 或 `createOutlinePlugin` 时传入 `{ rowHeight: 36 }`。
 
+### 工具栏与标题折叠变量
+
+- **编辑工具栏**（`.jot-editor-toolbar`）：`--jot-toolbar-background`、`--jot-toolbar-text`、`--jot-toolbar-accent`、`--jot-toolbar-gap`、`--jot-toolbar-padding`、`--jot-toolbar-button-size`、`--jot-toolbar-button-radius`、`--jot-toolbar-icon-size`。
+- **标题折叠按钮**（`.jot-heading-fold-button`）：`--jot-heading-fold-gutter-width`、`--jot-heading-fold-button-size`、`--jot-heading-fold-color`、`--jot-heading-fold-hover-background`、`--jot-heading-fold-focus-color`、`--jot-heading-fold-offset`、`--jot-heading-fold-opacity`。
+
 ## 可用选择器与几何约束
 
 | 用途 | CSS 选择器 |
 | --- | --- |
-| 编辑器外壳 | `.jot-markdown-editor` |
+| 编辑器外壳与状态 | `.jot-markdown-editor`、`[data-jot-editor-mode]`、`[data-jot-editor-read-only]` |
 | 语义块 | `.jot-md-paragraph`、`.jot-md-heading`、`.jot-md-list-item`、`.jot-md-block-quote`、`.jot-md-fenced-code` |
-| 富内容 | `.jot-md-image`、`.jot-md-inline-math`、`.jot-md-math-block`、`.jot-md-table` |
+| 富内容与包装节点 | `.jot-image` / `.jot-md-image`、`.jot-math-inline` / `.jot-md-inline-math`、`.jot-math-block` / `.jot-md-math-block`、`.jot-katex`、`.jot-table` / `.jot-md-table` |
 | 即时预览行内修饰 | `.jot-live-preview-strong`、`.jot-live-preview-emphasis`、`.jot-live-preview-link`（编辑源码时带有 `jot-live-preview-source-*`） |
 | 代码正文行 | `.jot-code-line[data-jot-line-number]` |
 | 表格控件 | `.jot-table-toolbar`、`.jot-table-toolbar__button`、`.jot-table-row`、`.jot-table-cell` |
-| 编辑工具栏 | `.jot-editor-toolbar`、`.jot-editor-toolbar__button` |
+| 工具栏与大纲 | `.jot-editor-toolbar`、`.jot-editor-toolbar__button`、`.jot-outline-host`、`.jot-outline__row` |
 
 请将样式限定在挂载点选择器下，并**避免用 CSS 直接覆盖组件管理的几何属性**（如 `.cm-line` 或语义块的 `margin`、`padding`、`line-height`、`white-space`；虚拟占位元素的 `height`、`position`、`transform`；表格单元格的 `min-width`；以及内部滚动层的 `overflow`）。几何调整请统一使用 `setLayoutStyle()`、`setTableColumnWidth()` 与 `codeBlockWrap`，以保证真实 DOM 与离屏预估高度一致。

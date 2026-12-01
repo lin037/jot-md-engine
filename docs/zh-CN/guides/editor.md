@@ -2,11 +2,16 @@
 
 [English](../../guides/editor.md) · **简体中文**
 
-本文介绍 `MarkdownEditor` 的编辑模式、键盘快捷键、搜索替换、表格操作、标题折叠、大纲导航、焦点切换与安全保存机制。安装与插件接入示例见[组件接入指南](package.md)。
+本文介绍 `MarkdownEditor` 的编辑模式、只读控制、键盘快捷键、搜索替换、表格操作、标题折叠、大纲导航、焦点切换与安全保存机制。安装与插件接入示例见[组件接入指南](package.md)。
 
-## 编辑模式
+## 编辑模式与只读状态
 
-`MarkdownEditor` 默认使用双栏模式 `split`（左侧 CodeMirror 源码，右侧渲染视图）。如需单栏原位编辑可传入 `mode: "live-preview"`；纯源码编辑可使用 `"source"`；只读渲染可使用 `"preview"`。
+`MarkdownEditor` 默认使用双栏模式 `split`（左侧 CodeMirror 源码，右侧由 `surfaceMode` 指定的渲染视图）。
+
+- 调用 `await editor.setMode("live-preview")` 可在 `"live-preview"`、`"split"`、`"source"`、`"preview"` 和 `"pretext"` 之间切换。
+- 在 `split` 模式下，可通过 `await editor.setSurfaceMode("pretext")` 切换右侧预览视图。
+- 调用 `editor.setReadOnly(true)`（或初始化时设置 `input: { readOnly: true }`）会锁定编辑，但保留 CodeMirror 选区与搜索功能（可通过 `editor.canEdit` 判断当前是否可编辑）。如果不需要任何源码输入区，直接使用 `mode: "preview"`。
+- `await editor.open()` 完成后，可调用 `editor.setValue(markdown)` 从外部整体替换正文。
 
 ## 键盘快捷键与搜索
 
@@ -44,13 +49,13 @@ editor.commands.configureShortcuts({
 });
 ```
 
-编辑器应用改键前会检查冲突。要记住用户改过的键位，保存传给 `configureShortcuts` 的配置，下次打开时再传一次。
+编辑器应用改键前会检查冲突。要跨会话记住用户改过的键位，请持久化传给 `configureShortcuts` 的配置对象，下次初始化编辑器时再重新应用。
 
 ## 列表、任务与图片
 
 - **任务列表**：选中行后按 `Ctrl+Shift+9`（`format.task-list`）添加或移除任务标记；光标位于任务项或其续行时，按 `⌘⌥Enter` / `Ctrl+Alt+Enter`（`task.toggle-checked`）或直接在即时预览中点击复选框即可切换完成状态。
 - **重排有序列表编号**：在有序列表项内通过命令面板或工具栏执行 `list.renumber`，即可从首项序号开始自动顺延编号（例如 `9) A / 2) B / 2) C` 变为 `9) A / 10) B / 11) C`），同时保留原有分隔符与嵌套结构，支持一次撤销。
-- **图片处理**：通过 `MarkdownEditorOptions.saveImage` 接入持久化上传或落盘逻辑，详见[图片粘贴与插入](package.md#图片粘贴与插入)。
+- **图片处理**：通过 `MarkdownEditorOptions.saveImage` 与 `resolveImageSrc` 接入持久化上传与地址解析逻辑，详见[图片粘贴与插入](package.md#图片粘贴与插入)。
 
 ## 表格交互与列宽
 
@@ -67,13 +72,29 @@ editor.commands.configureShortcuts({
 
 ### 列宽策略与持久化
 
-通过 `surface.table.mode` 配置列宽策略（未单独配置 `livePreview.table` 时两者共享）：
+通过 `surface.table` 配置列宽策略（未单独配置 `livePreview.table` 时两者共享）：
 
-- `"content"`（默认）：按单元格内容自适应宽度，可搭配 `fillRatio` 指定最小占宽比。
-- `"adaptive"`：按容器可用宽度比例分配列宽。
-- `"fixed"`：完全采用宿主指定的固定列宽。
+- `"content"`（默认）：按单元格内容自适应宽度。设置大于 `0` 的 `fillRatio` 可指定表格占容器的最小比例，多余空间优先分配给有换行收益的列。
+- `"adaptive"`：按容器可用宽度分配各列宽度，使表格适配视口。
+- `"fixed"`：完全采用宿主指定的固定列宽，停止自动内容测量。
 
-Markdown 文件本身只保存文本与对齐标记。如果希望重新打开文件后恢复用户拖拽调整过的列宽，可通过 `resolveTableKey` 为表格提供稳定标识，监听 `onLayoutChange` 保存 `widths` 与 `pinnedColumns`，并在重新打开时通过 `resolveColumnWidths` 返回（固定列传像素值，自适应列传 `"auto"`）。
+Markdown 文件本身只保存文本与对齐标记。如果希望重新打开文件后恢复用户拖拽调整过的列宽（`resizableColumns`），可通过 `resolveTableKey`、`onLayoutChange` 与 `resolveColumnWidths`（固定列传像素值，自适应列传 `"auto"`）进行持久化：
+
+```ts
+surface: {
+  table: {
+    mode: "adaptive",
+    resolveTableKey: ({ sourceRange, columnCount }) =>
+      `${sourceRange.from}:${columnCount}`,
+    onLayoutChange(snapshot) {
+      saveTableLayout(snapshot.tableId, snapshot.widths, snapshot.pinnedColumns);
+    },
+    resolveColumnWidths(tableId, columnCount) {
+      return loadTableLayout(tableId, columnCount); // 例如 [220, "auto", 140]
+    },
+  },
+}
+```
 
 ## 组件间焦点导航
 
@@ -91,7 +112,7 @@ editor.commands.configureShortcuts({
 - **工具栏聚焦后**：`←`/`→`、`Home`/`End` 移动焦点，`Enter` 或 `Space` 执行操作。
 - **返回编辑器**（`focus.editor`）：在编辑模式下恢复光标与选区，在只读预览模式下聚焦滚动视口。
 
-应用自身的扩展面板也可以通过 `editor.registerFocusTarget("focus.<name>", panelElement)` 接入同一套焦点快捷键体系。
+应用自身的扩展面板也可以通过 `editor.registerFocusTarget("focus.<name>", scopeElement, () => targetElement)` 接入同一套焦点快捷键体系：在 `scopeElement` 内监听焦点快捷键并将焦点移至返回的目标元素，同时返回一个注销函数（在 `editor.dispose()` 时也会自动清理）。
 
 ## 标题折叠
 
@@ -109,7 +130,7 @@ await saveToHost(revision, markdown);
 ```
 
 - 仅当写入成功后且期间未产生新修改时，才将界面标记为“已保存”。
-- 这两个值都用 LF（`\n`）换行。需要还原原文件的换行符时，从[协议快照](../architecture/protocol.md#请求与响应信封)读取 `lineEndings`。
+- `value` 与 `confirmedValue` 均使用 LF（`\n`）换行。需要还原原文件的逐行换行符时，从[协议快照](../architecture/protocol.md#请求与响应信封)读取 `lineEndings`。
 - 组件卸载或页面关闭时，先调用 `editor.dispose()` 清理监听与视图，再调用 `worker.terminate()` 释放 Worker。
 
 关于 CSS 变量、排版尺寸与样式定制，请阅读[主题与排版定制](theming.md)。

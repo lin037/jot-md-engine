@@ -2,7 +2,13 @@
 
 [English](../../guides/markdown.md) · **简体中文**
 
-Jot 采用面向行级增量编辑且结果可预测的 Markdown 语法规则。常用标准 Markdown 与 GFM 语法开箱即用，同时在物理行段落、代码围栏、引用前缀和列表续行上有明确约定。
+Jot 采用面向行级增量编辑、结果高度可预测的 Markdown 方言。常用标准 Markdown 与 GFM 语法开箱即用，在迁移已有文档时请注意以下三点明确约定：
+
+> **与常见 CommonMark / GFM 的三点关键差异**
+>
+> 1. **代码块语言名**：默认反引号围栏要求语言名前有空格（如 ```` ``` ts ````）。若文档采用常见的 ```` ```ts ```` 写法，请在 `session.syntaxProfile.enabledExtensions` 中启用 `{ id: "commonmark-fence-language", version: "1.0.0" }`。
+> 2. **按物理行分段**：每个普通物理行独立成段，不支持 Setext 标题（文本下方单写 `---` 会解析为段落加分隔线）。
+> 3. **引用逐行加前缀**：引用块内每一行都需要带有 `>` 前缀（不带 `>` 的行即退出引用块）。
 
 ## 支持的语法
 
@@ -19,7 +25,9 @@ Jot 采用面向行级增量编辑且结果可预测的 Markdown 语法规则。
 
 ## 行内 HTML 兼容
 
-在 `session.syntaxProfile.enabledExtensions` 加入 `{ id: "html-inline", version: "1.0.0" }` 后，`<br>`、`<br >`、`<br/>` 和 `<br />` 均显示为视觉换行，表格单元格内也可使用。标签名不区分大小写。单行 `<img>` 支持 `src`、`alt`、`title`、`width`、`height`、`class` 和受控的 `style`。样式支持像素或百分比的 `width`、`max-width`，以及像素或 `auto` 的 `height`。单个标签最多 16 KiB。
+在 `session.syntaxProfile.enabledExtensions` 加入 `{ id: "html-inline", version: "1.0.0" }` 后，`<br>`、`<br >`、`<br/>` 和 `<br />` 均显示为视觉换行，表格单元格内也可使用。标签名不区分大小写。
+
+单行 `<img>` 支持 `src`、`alt`、`title`、`width`、`height`、`class` 和受控的 `style` 声明。尺寸属性支持像素或百分比的 `width`、`max-width`，以及像素或 `auto` 的 `height`。单个标签最多 16 KiB。
 
 宿主可以用 `.jot-image[data-jot-image-class~="badge"]` 为 `class="badge"` 设置样式。管道表格内的属性如需包含字面竖线，可以写成 `\|` 或 `&#124;`。源码模式和保存文件均保留标签原文。
 

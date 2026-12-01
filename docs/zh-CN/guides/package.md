@@ -1,8 +1,23 @@
-# @jot-md/editor
+# @jot-md/editor 组件接入指南
 
 [English](../../../packages/editor/README.md) · **简体中文**
 
-面向浏览器环境的框架无关 Markdown 编辑器组件。主线程由 CodeMirror 6 处理输入、输入法组词、选区与撤销重做；独立的 Web Worker 运行 Rust/WebAssembly 引擎，负责增量语法解析与按视口投影渲染数据。
+面向浏览器环境的框架无关 Markdown 编辑器组件。主线程由 CodeMirror 6 处理输入、输入法组词、选区与撤销重做；独立的 Web Worker 运行 Rust/WebAssembly 引擎，负责增量语法解析并只渲染当前视口内容。
+
+## 目录
+
+- [安装](#安装)
+- [快速开始（Vite + TypeScript）](#快速开始vite--typescript)
+- [在 React / 单页应用中使用](#在-react--单页应用中使用)
+- [编辑模式、只读控制与外部更新](#编辑模式只读控制与外部更新)
+- [可选插件与富文本能力](#可选插件与富文本能力)
+- [命令、快捷键与焦点切换](#命令快捷键与焦点切换)
+- [图片与链接处理](#图片与链接处理)
+- [多语言（i18n）](#多语言i18n)
+- [多标签页撤销历史](#多标签页撤销历史)
+- [样式与排版定制](#样式与排版定制)
+- [事件与子路径导出](#事件与子路径导出)
+- [常见问题排查](#常见问题排查)
 
 ## 安装
 
@@ -10,22 +25,22 @@
 npm install @jot-md/editor
 ```
 
-如果原来用的是 GitHub v0.3.1 附件，换成 npm 依赖即可，原有的 `@jot-md/editor` 导入不用改。
+> **运行环境要求**：需要支持 ES Module Web Worker 和 WebAssembly 的现代浏览器，以及支持解析 Worker URL 与 `.wasm` 资源的打包器（Vite 需配置 `worker: { format: "es" }`）。
 
 ## 快速开始（Vite + TypeScript）
 
 ### 1. 准备带明确高度的挂载容器
 
-编辑器内部使用虚拟滚动视口，因此宿主容器需要有明确的可计算高度：
+编辑器内部使用虚拟滚动视口，宿主容器必须具备可计算的高度（在 Flex 或 Grid 布局中还需加上 `min-height: 0`）：
 
 ```html
-<div id="editor" style="height: 80vh"></div>
+<div id="editor" style="height: 80vh; min-height: 0;"></div>
 <script type="module" src="/src/main.ts"></script>
 ```
 
 ### 2. 创建 Web Worker 入口
 
-创建 `src/editor.worker.ts` 加载内置的 Rust/Wasm 引擎。打包工具需支持 Module Worker 并能解析 `.wasm` 资源（使用 Vite 时请设置 `worker: { format: "es" }`）：
+创建 `src/editor.worker.ts` 加载内置的 Rust/Wasm 引擎。使用 Vite 时请在 `vite.config.*` 中配置 `worker: { format: "es" }`：
 
 ```ts
 import { bootstrapEditorWorker } from "@jot-md/editor/worker";
@@ -55,7 +70,14 @@ const editor = new MarkdownEditor({
     documentId: "note" as DocumentId,
     generation: 1,
     source: "# 我的笔记\n\n从这里开始。\n",
-    syntaxProfile: { id: "default", version: 1, enabledExtensions: [] },
+    syntaxProfile: {
+      id: "default",
+      version: 1,
+      enabledExtensions: [
+        { id: "commonmark-fence-language", version: "1.0.0" },
+        { id: "html-inline", version: "1.0.0" },
+      ],
+    },
   },
   onError: console.error,
 });
@@ -70,8 +92,14 @@ window.addEventListener("pagehide", (event) => {
 });
 ```
 
-- 每个 `MarkdownEditor` 实例独占一个 Worker。在单页应用中卸载组件时，先调用 `editor.dispose()`，再调用 `worker.terminate()`。
-- 请在 `await editor.open()` 完成后再调用编辑命令。
+**关键配置说明：**
+
+- `endpoint`：每个 `MarkdownEditor` 实例独占一个 `Worker`。销毁组件时请先调用 `editor.dispose()`，再调用 `worker.terminate()`。
+- `documentId` 与 `generation`：`documentId` 标识逻辑文档；`generation` 用于区分不同的打开生命周期（单次生命周期填 `1` 即可）。
+- `syntaxProfile.enabledExtensions`：可选的内置方言扩展：
+  - `commonmark-fence-language`（`1.0.0`）：允许标准 CommonMark 写法（如 ```` ```ts ````）；未开启时，反引号后需留空格（```` ``` ts ````）。
+  - `html-inline`（`1.0.0`）：在预览视图中识别 `<br>` 换行与单行 `<img>` 标签。
+- 请等待 `await editor.open()` 完成后再调用编辑命令或 `setValue()`。
 
 ### 安全保存正文
 
@@ -84,23 +112,84 @@ const markdown = editor.confirmedValue;
 await saveDocument(revision, markdown);
 ```
 
-## 编辑模式
+- 只需确保最新输入与 IME 内容已同步到 Worker 时，使用 `await editor.input.settled()`。
+- 若还需等待模式切换或视图渲染全部完成，使用 `await editor.settled()`。
+
+## 在 React / 单页应用中使用
+
+由于 `MarkdownEditor` 直接挂载到真实 DOM 并管理独立 Worker，建议在生命周期钩子中成对创建与释放（并注意防范卸载时 `open()` 尚未结束的竞态）：
+
+```tsx
+import { useEffect, useRef } from "react";
+import { MarkdownEditor, type MarkdownEditorOptions } from "@jot-md/editor";
+
+type DocumentId = MarkdownEditorOptions["session"]["documentId"];
+
+export function NoteEditor({ id, initialSource }: { id: string; initialSource: string }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = hostRef.current;
+    if (!root) return;
+
+    let disposed = false;
+    const worker = new Worker(new URL("./editor.worker.ts", import.meta.url), {
+      type: "module",
+    });
+
+    const editor = new MarkdownEditor({
+      root,
+      mode: "live-preview",
+      session: {
+        endpoint: worker,
+        documentId: id as DocumentId,
+        generation: 1,
+        source: initialSource,
+        syntaxProfile: {
+          id: "default",
+          version: 1,
+          enabledExtensions: [{ id: "commonmark-fence-language", version: "1.0.0" }],
+        },
+      },
+      onError: console.error,
+    });
+
+    void editor.open().catch((error) => {
+      if (!disposed) console.error(error);
+    });
+
+    return () => {
+      disposed = true;
+      editor.dispose();
+      worker.terminate();
+    };
+  }, [id]);
+
+  return <div ref={hostRef} style={{ height: "100%", minHeight: 0 }} />;
+}
+```
+
+## 编辑模式、只读控制与外部更新
 
 | `mode` | 说明 |
 | --- | --- |
-| `live-preview` | 即时预览：在同一栏中完成渲染与原位编辑。光标所在普通块展示源码，表格直接在单元格内编辑。 |
-| `split` | 默认模式：左侧为 CodeMirror 源码区，右侧为渲染视图（可通过 `surfaceMode` 指定）。 |
+| `live-preview` | 即时预览：在单栏内完成渲染与原位编辑。光标所在普通块显示源码，表格直接在单元格内编辑。 |
+| `split` | 默认模式：左侧为 CodeMirror 源码区，右侧为渲染视图（可通过 `surfaceMode` 指定为 `preview` 或 `pretext`）。 |
 | `source` | 纯源码模式：仅展示 CodeMirror Markdown 编辑区。 |
 | `preview` | 只读的虚拟化 Markdown 预览视图。 |
 | `pretext` | 布局诊断视图：以占位块展示离屏估算高度，用于排查长文档排版尺寸。 |
 
-打开后可通过 `await editor.setMode("live-preview")` 动态切换模式，`editor.setReadOnly(true)` 切换只读状态，`editor.setValue(markdown)` 从外部整体替换正文。
+- **切换视图**：`await editor.setMode("live-preview")`，或在双栏模式下通过 `await editor.setSurfaceMode("pretext")` 切换右侧视图。
+- **只读控制**：
+  - `editor.setReadOnly(true)`（或初始化时 `input: { readOnly: true }`）会保留 CodeMirror 选区与搜索能力但禁止修改，可通过 `editor.canEdit` 查询当前是否允许编辑。
+  - `mode: "preview"` 则仅挂载只读虚拟预览区，不显示源码输入宿主。
+- **外部整体替换正文**：在 `open()` 完成后调用 `editor.setValue(markdown)`。
 
 ## 可选插件与富文本能力
 
 ### 数学公式（KaTeX）
 
-推荐使用按需加载版本（首次遇到公式时才加载 KaTeX），也可使用同步版本，将其传给 `surface.renderMath`（除非另行指定，`livePreview` 会自动复用该配置）：
+推荐使用按需加载版本（首次遇到公式时才加载 KaTeX），也可使用同步版本，将其传给 `surface.renderMath`（未单独设置 `livePreview.renderMath` 时，即时预览会自动复用）：
 
 ```ts
 import { MarkdownEditor } from "@jot-md/editor";
@@ -116,19 +205,29 @@ const editor = new MarkdownEditor({
 });
 ```
 
-使用 KaTeX 时，再引入 `@jot-md/editor/math.css`。如果设了 `installStyles: false`，直接引入包含编辑器和公式样式的 `@jot-md/editor/styles.css`。
+使用 KaTeX 时，请再引入 `@jot-md/editor/math.css`（已包含 KaTeX 样式与字体资源）。如果设了 `installStyles: false`，直接引入同时包含编辑器与公式样式的 `@jot-md/editor/styles.css`。
 
 ### Mermaid 图表
 
-`createMermaidPlugin` 按需渲染语言标记为 `mermaid` 的围栏代码块。需由应用传入 `load` 函数加载 Mermaid，未启用时不会打包进核心体积：
+安装可选依赖即可启用自适应流程图布局。首次渲染图表时才会加载 Mermaid。
+
+```sh
+pnpm add mermaid@^11.17.2 @mermaid-js/layout-elk@0.2.3 elkjs@^0.9.3
+```
 
 ```ts
 import { createMermaidPlugin } from "@jot-md/editor/mermaid";
+import { adaptiveFlowcharts } from "@jot-md/editor/mermaid/elk";
 
 const mermaidPlugin = createMermaidPlugin({
-  load: () => import("mermaid"),
+  ...adaptiveFlowcharts,
+  theme: "neutral",       // 或传回调 (element) => isDark ? "dark" : "default"
 });
 ```
+
+图表适应正文宽度。线性流程可以换行或折列，带分支的纵向流程可以在只有一条连线的层间折列。布局放得下时，图表保留原始字号。源码指定的布局优先。也可传入自己的 `load: () => import("mermaid")` 使用 Mermaid 默认布局。
+
+还支持 `themeVariables`（建议搭配 `theme: "base"` 使用）、`maxSourceLength`（默认 `50_000`）、`cacheMaxEntries` 与 `cacheMaxBytes`。
 
 ### 标题折叠
 
@@ -202,7 +301,9 @@ outline.dispose();
 
 </details>
 
-## 图片粘贴与插入
+## 图片与链接处理
+
+### 图片粘贴与插入
 
 配置 `saveImage` 钩子以接管粘贴或本地选取的图片（如上传至对象存储或写入本地目录），并通过 `resolveImageSrc` 将 Markdown 中的持久化路径转换为浏览器可加载的 URL：
 
@@ -225,6 +326,19 @@ editor.insertImage({ destination: "./images/diagram.png", alt: "架构图" });
 ```
 
 多图同时粘贴或选取时会按原顺序以空格分隔插入同一行，从而安全兼容列表、引用与表格单元格，并支持一次撤销。若任意图片上传失败或被中止，整批操作不会写入正文。
+
+### 拦截链接点击
+
+通过 `surface.onLink`（未单独设置 `livePreview.onLink` 时，即时预览与只读预览共用）拦截文档中的链接点击，适用于桌面端外链打开或 SPA 内部跳转：
+
+```ts
+surface: {
+  onLink(url, event) {
+    event.preventDefault();
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+}
+```
 
 ## 多语言（i18n）
 
@@ -282,7 +396,7 @@ await editor.setTheme({
 
 | 需求 | 接口 |
 | --- | --- |
-| 监听已确认的正文变化 | `editor.onDocumentChange(({ value, revision, patch }) => ...)` |
+| 监听已确认的正文变化 | `editor.onDocumentChange(({ value, revision, patch }) => ...)`（在 `revision !== baseRevision` 的修订提交后触发） |
 | 监听命令执行 | `editor.onCommandExecuted(({ id, userEvent }) => ...)` |
 | 监听本地输入事务 | `input.onInputTransaction` |
 | 观测会话状态与耗时指标 | `editor.subscribe(...)`、`editor.events.subscribe(...)`、`observability.onOperation` |
@@ -329,8 +443,16 @@ export default {
 };
 ```
 
+## 常见问题排查
+
+- **编辑器高度为 0 或虚拟滚动失效**：检查挂载容器是否有明确高度；若外层是 Flex / Grid 布局，必须为挂载容器加上 `min-height: 0`，避免高度被内部撑开而退化为整页滚动。
+- **写了 ```` ```ts ```` 但没有识别为代码块**：请在 `session.syntaxProfile.enabledExtensions` 中加入 `{ id: "commonmark-fence-language", version: "1.0.0" }`。未启用该扩展时，反引号与语言名之间需要一个空格（```` ``` ts ````）。
+- **数学公式显示为原始 LaTeX 或排版错乱**：确认已配置 `surface: { renderMath: createLazyKaTeXRenderer() }`，并导入 `@jot-md/editor/math.css`（或在 `installStyles: false` 时导入 `@jot-md/editor/styles.css`）。
+- **刚输入完就保存，`confirmedValue` 漏了最后几个字**：保存前请先等待 `await editor.input.settled()`，再读取 `editor.confirmedValue`。
+- **Vite 构建或运行报 Worker / `.wasm` 错误**：检查 `vite.config.*` 是否设置了 `worker: { format: "es" }`，且 Worker 使用 `new Worker(new URL("./editor.worker.ts", import.meta.url), { type: "module" })` 引入。
+
 ## 延伸阅读
 
-- [编辑器交互与配置](editor.md)
+- [编辑器配置与交互](editor.md)
 - [Markdown 方言与扩展语法](markdown.md)
 - [主题与布局定制](theming.md)

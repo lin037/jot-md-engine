@@ -2,11 +2,14 @@
 
 **English** · [简体中文](../zh-CN/guides/theming.md)
 
-Jot supports CSS custom properties for colors and outline styling, plus a synchronized layout API for typography and spacing across Source, Live Preview, Preview, and off-screen height estimation.
+Jot splits styling into two clear responsibilities:
+
+- **Colors & visual theme** are controlled via `--jot-*` CSS custom properties or `theme.colors` / `setTheme({ colors })`.
+- **Geometry & typography** (`fontFamily`, `fontSize`, line heights, and paddings) are controlled via `theme.layout` / `setLayoutStyle(...)` so that real DOM lines and off-screen height estimation stay in sync.
 
 ## Host Container Setup
 
-Add a custom class to your editor mount element (Jot automatically adds `.jot-markdown-editor`) so all overrides remain scoped:
+Add a custom class to your editor mount element (Jot automatically adds `.jot-markdown-editor`) so overrides stay scoped to that instance:
 
 ```css
 .notes-editor {
@@ -19,6 +22,17 @@ Add a custom class to your editor mount element (Jot automatically adds `.jot-ma
   --jot-code-background: #edf1ee;
 }
 
+.notes-editor[data-theme="dark"] {
+  color-scheme: dark;
+  --jot-background: #1f2522;
+  --jot-text-color: #e6ebe3;
+  --jot-link-color: #8fd3b5;
+  --jot-quote-background: #27322c;
+  --jot-quote-border: #5f786a;
+  --jot-code-background: #28302b;
+  --jot-selection-background: #385547;
+}
+
 .notes-editor .jot-md-heading { color: #183e36; }
 .notes-editor .jot-table-toolbar__button { border-color: #80a79e; }
 ```
@@ -27,7 +41,7 @@ Add a custom class to your editor mount element (Jot automatically adds `.jot-ma
 
 ## Colors
 
-Set `--jot-*` CSS variables on your host element, pass `theme.colors` during construction, or update colors at runtime via `await editor.setTheme({ colors: ... })`. Pass `null` for any property to clear an inline override and fall back to your stylesheet.
+Set `--jot-*` CSS variables on your host element, pass `theme.colors` during construction, or update colors at runtime via `await editor.setTheme({ colors: ... })`. Pass `null` for any property to clear an inline override and fall back to your CSS stylesheet.
 
 | `theme.colors` key | CSS Custom Property |
 | --- | --- |
@@ -69,7 +83,9 @@ await editor.setLayoutStyle({
 - Provide image dimensions or aspect ratios ahead of load via `surface.resolveImageMetadata` to prevent scroll shifts.
 - Full TypeScript definitions are in [theme.ts](../../packages/editor/src/component/theme.ts) and [options.ts](../../packages/editor/src/layout/pretext/options.ts).
 
-## Document Outline Styling
+## Document Outline, Toolbar & Fold Controls
+
+### Document Outline
 
 Attach your own class to the outline container (for example `.notes-outline`). The outline inherits `font` and `color` from its container and exposes the following CSS variables:
 
@@ -86,16 +102,21 @@ Attach your own class to the outline container (for example `.notes-outline`). T
 
 Pass `{ rowHeight: 36 }` to `mountOutline` or `createOutlinePlugin` to customize row height.
 
+### Toolbar & Heading Folding Variables
+
+- **Toolbar** (`.jot-editor-toolbar`): `--jot-toolbar-background`, `--jot-toolbar-text`, `--jot-toolbar-accent`, `--jot-toolbar-gap`, `--jot-toolbar-padding`, `--jot-toolbar-button-size`, `--jot-toolbar-button-radius`, `--jot-toolbar-icon-size`.
+- **Heading fold controls** (`.jot-heading-fold-button`): `--jot-heading-fold-gutter-width`, `--jot-heading-fold-button-size`, `--jot-heading-fold-color`, `--jot-heading-fold-hover-background`, `--jot-heading-fold-focus-color`, `--jot-heading-fold-offset`, `--jot-heading-fold-opacity`.
+
 ## Selectors & Layout Guardrails
 
 | Element | CSS Selector |
 | --- | --- |
-| Editor root | `.jot-markdown-editor` |
-| Block elements | `.jot-md-paragraph`, `.jot-md-heading`, `.jot-md-list-item`, `.jot-md-block-quote`, `.jot-md-fenced-code` |
-| Rich content | `.jot-md-image`, `.jot-md-inline-math`, `.jot-md-math-block`, `.jot-md-table` |
+| Editor root & state | `.jot-markdown-editor`, `[data-jot-editor-mode]`, `[data-jot-editor-read-only]` |
+| Semantic block kinds | `.jot-md-paragraph`, `.jot-md-heading`, `.jot-md-list-item`, `.jot-md-block-quote`, `.jot-md-fenced-code` |
+| Rich content & wrappers | `.jot-image` / `.jot-md-image`, `.jot-math-inline` / `.jot-md-inline-math`, `.jot-math-block` / `.jot-md-math-block`, `.jot-katex`, `.jot-table` / `.jot-md-table` |
 | Live Preview inline marks | `.jot-live-preview-strong`, `.jot-live-preview-emphasis`, `.jot-live-preview-link` (and `jot-live-preview-source-*` when active) |
 | Numbered code lines | `.jot-code-line[data-jot-line-number]` |
 | Table UI | `.jot-table-toolbar`, `.jot-table-toolbar__button`, `.jot-table-row`, `.jot-table-cell` |
-| Toolbar | `.jot-editor-toolbar`, `.jot-editor-toolbar__button` |
+| Toolbar & Outline | `.jot-editor-toolbar`, `.jot-editor-toolbar__button`, `.jot-outline-host`, `.jot-outline__row` |
 
 Always scope overrides to your mount class and **avoid overriding geometric CSS properties directly** (`margin`, `padding`, `line-height`, `white-space` on `.cm-line` or blocks; `height`/`position`/`transform` on virtual spacers; `min-width` on table cells; or `overflow` on internal scrollers). Use `setLayoutStyle()`, `setTableColumnWidth()`, and `codeBlockWrap` so DOM rendering and off-screen height estimation stay in sync.
