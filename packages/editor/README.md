@@ -175,7 +175,7 @@ export function NoteEditor({ id, initialSource }: { id: string; initialSource: s
 | --- | --- |
 | `live-preview` | Inline rich editing in a single pane. The active block reveals raw syntax while tables remain editable in place. |
 | `split` | Default mode. Side-by-side CodeMirror source on the left and a rendered surface on the right (controlled by `surfaceMode`). |
-| `source` | Plain CodeMirror Markdown source editor. |
+| `source` | CodeMirror Markdown source editor with syntax highlighting inside code and formula blocks. |
 | `preview` | Read-only virtualized Markdown preview. |
 | `pretext` | Diagnostic layout view rendering estimated block heights prior to DOM measurement. |
 
@@ -390,6 +390,8 @@ await editor.setTheme({
 });
 ```
 
+Syntax highlighting is built in and uses the code fence's language label. Set CSS variables such as `--jot-syntax-keyword` on the editor mount element to customize the shared palette. See [syntax highlighting colors](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md#syntax-highlighting-colors).
+
 Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line height, and padding so that off-screen height estimation stays aligned with rendered DOM lines. After loading custom web fonts, call `await editor.invalidateLayout()`. See [Theming & Layout](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md) for all CSS variables and selectors.
 
 ## Events & Subpath Exports
@@ -414,6 +416,7 @@ Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line heigh
 | `@jot-md/editor/outline` | `mountOutline`, `createOutlinePlugin` |
 | `@jot-md/editor/heading-fold` | `createHeadingFoldPlugin` |
 | `@jot-md/editor/mermaid` | `createMermaidPlugin` |
+| `@jot-md/editor/mermaid/elk` | `adaptiveFlowcharts` preset and lazy `loadMermaid` loader |
 | `@jot-md/editor/math` · `/math/lazy` | `createKaTeXRenderer`, `createLazyKaTeXRenderer` |
 | `@jot-md/editor/component` · `/commands` · `/table` | Component, command registry, and table command exports |
 | `@jot-md/editor/adapter` · `/source` · `/preview` · `/render` · `/observability` | Low-level session, hosts, runtime, and telemetry |

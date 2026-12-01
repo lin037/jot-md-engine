@@ -175,7 +175,7 @@ export function NoteEditor({ id, initialSource }: { id: string; initialSource: s
 | --- | --- |
 | `live-preview` | 即时预览：在单栏内完成渲染与原位编辑。光标所在普通块显示源码，表格直接在单元格内编辑。 |
 | `split` | 默认模式：左侧为 CodeMirror 源码区，右侧为渲染视图（可通过 `surfaceMode` 指定为 `preview` 或 `pretext`）。 |
-| `source` | 纯源码模式：仅展示 CodeMirror Markdown 编辑区。 |
+| `source` | 在 CodeMirror 中编辑 Markdown 源码，代码块和公式块支持语法高亮。 |
 | `preview` | 只读的虚拟化 Markdown 预览视图。 |
 | `pretext` | 布局诊断视图：以占位块展示离屏估算高度，用于排查长文档排版尺寸。 |
 
@@ -390,6 +390,8 @@ await editor.setTheme({
 });
 ```
 
+组件内置语法高亮，代码块根据围栏语言标记选择解析器。在编辑器挂载节点上设置 `--jot-syntax-keyword` 等 CSS 变量即可覆盖共用配色。完整变量和明暗主题示例见[语法高亮配色](theming.md#语法高亮配色)。
+
 字号、行高、内边距和代码换行方式请务必通过 `theme.layout` 或 `editor.setLayoutStyle()` 设置，确保离屏估算高度与实际 DOM 高度一致。外部字体加载完成后可调用 `await editor.invalidateLayout()` 重新测量。完整 CSS 变量与类名见 [主题与布局定制](theming.md)。
 
 ## 事件与子路径导出
@@ -414,6 +416,7 @@ await editor.setTheme({
 | `@jot-md/editor/outline` | `mountOutline`、`createOutlinePlugin` |
 | `@jot-md/editor/heading-fold` | `createHeadingFoldPlugin` |
 | `@jot-md/editor/mermaid` | `createMermaidPlugin` |
+| `@jot-md/editor/mermaid/elk` | `adaptiveFlowcharts` 布局预设与按需加载函数 `loadMermaid` |
 | `@jot-md/editor/math` · `/math/lazy` | `createKaTeXRenderer`、`createLazyKaTeXRenderer` |
 | `@jot-md/editor/component` · `/commands` · `/table` | 组件、命令注册表与表格命令导出 |
 | `@jot-md/editor/adapter` · `/source` · `/preview` · `/render` · `/observability` | 底层会话、宿主视图、渲染运行时与可观测性接口 |

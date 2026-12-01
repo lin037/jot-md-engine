@@ -50,6 +50,35 @@ Set `--jot-*` CSS variables on your host element, pass `theme.colors` during con
 | `quote` / `quoteBackground` / `quoteBorder` | `--jot-quote-color` / `--jot-quote-background` / `--jot-quote-border` |
 | `searchMatch` / `searchCurrent` / `selection` | `--jot-search-match` / `--jot-search-match-selected` / `--jot-selection-background` |
 
+### Syntax Highlighting Colors
+
+Set these CSS custom properties on the editor mount element. The same palette applies across languages, in Source, Live Preview, and read-only code previews. It also applies to LaTeX when a formula's source is visible.
+
+| CSS custom property | Used for |
+| --- | --- |
+| `--jot-syntax-keyword` | Keywords such as `const` and `SELECT`, and LaTeX commands such as `\frac` |
+| `--jot-syntax-string` | Strings and regular expressions |
+| `--jot-syntax-number` | Numeric literals |
+| `--jot-syntax-comment` | Comments |
+| `--jot-syntax-name` | Names such as CSS properties, recognized Shell commands, and command-line flags |
+| `--jot-syntax-type` | Types, tags, and LaTeX environment names |
+| `--jot-syntax-operator` | Operators and LaTeX grouping or script markers |
+
+```css
+.notes-editor {
+  --jot-syntax-keyword: #694395;
+  --jot-syntax-comment: #52636f;
+}
+
+.notes-editor[data-theme="dark"] {
+  color-scheme: dark;
+  --jot-syntax-keyword: #d6a6ff;
+  --jot-syntax-comment: #9caec3;
+}
+```
+
+Omitted variables use the built-in palette for the current `color-scheme`. Changing these values at runtime updates the foreground colors without reparsing the source.
+
 ## Typography, Line Heights & Spacing
 
 Pass typography and metric overrides via `theme.layout` or `editor.setLayoutStyle(...)`. Jot applies these settings consistently to CSS and to its off-screen layout estimator so virtualized scrolling stays accurate:

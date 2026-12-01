@@ -34,6 +34,12 @@ Open the command palette (`Ctrl+Shift+P`) to search commands by name or ID, or l
 | Set heading level 1–6 | `Ctrl+Shift+1`..`6` | `Ctrl+Alt+1`..`6` |
 | Toggle heading fold (plugin) | `Ctrl+Shift+O` | `Ctrl+Alt+F` |
 
+### Opening a Link at the Cursor
+
+Place a single caret inside a Markdown link or autolink in the editor and press `⌘Enter` on macOS or `Ctrl+Enter` on Windows and Linux. The command palette also exposes this action as `link.open`. When a link opens, the shortcut takes precedence over continuing after the block.
+
+Set `livePreview.onOpenLink` to handle link opening in the host application. By default, the editor opens the link in a new tab.
+
 ### Search & Replace
 
 Search operates directly on the Markdown source. In Live Preview, matches are highlighted in the rendered content when possible; if a match falls inside hidden syntax delimiters or raw formula markup, the block expands temporarily so you can see and edit it. All-match replacement (`Replace all`) is recorded as a single undo step. Search remains available in read-only mode.

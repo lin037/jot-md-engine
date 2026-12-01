@@ -39,6 +39,10 @@ Every normal physical line is parsed as its own paragraph node, and blank lines 
 
 ### Code Fences
 
+Source, Live Preview, and code previews use the full CodeMirror language catalog, including CSS, Shell, Rust, SQL, Python, and JSON. Fence labels accept language names, aliases, and registered extensions. A displayed formula uses LaTeX colors when its source is visible. Grammars load on demand. Unsupported languages and blocks over the highlighting budget (at most 8,192 UTF-16 code units) remain plain text.
+
+Jot uses CodeMirror's language parsers and text decorations to highlight code fences, with a lightweight LaTeX tokenizer shared by formula source and LaTeX fences. Read-only code previews use the same syntax categories. Customize their colors in [theming](theming.md#syntax-highlighting-colors).
+
 By default, backtick fences use three backticks with a single ASCII space before the language name:
 
 ````markdown

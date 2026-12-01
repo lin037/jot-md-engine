@@ -50,6 +50,35 @@ Jot 将外观与排版样式划分为两类职责：
 | `quote` / `quoteBackground` / `quoteBorder` | `--jot-quote-color` / `--jot-quote-background` / `--jot-quote-border` |
 | `searchMatch` / `searchCurrent` / `selection` | `--jot-search-match` / `--jot-search-match-selected` / `--jot-selection-background` |
 
+### 语法高亮配色
+
+在编辑器挂载节点上设置以下 CSS 变量。各语言共用这套配色，源码、即时预览和只读代码预览都会生效。公式显示源码时，LaTeX 也使用这套颜色。
+
+| CSS 变量 | 对应内容 |
+| --- | --- |
+| `--jot-syntax-keyword` | `const`、`SELECT` 等关键字，以及 `\frac` 等 LaTeX 命令 |
+| `--jot-syntax-string` | 字符串和正则表达式 |
+| `--jot-syntax-number` | 数字字面量 |
+| `--jot-syntax-comment` | 注释 |
+| `--jot-syntax-name` | CSS 属性名、可识别的 Shell 命令名和命令行选项等 |
+| `--jot-syntax-type` | 类型名、标签名和 LaTeX 环境名 |
+| `--jot-syntax-operator` | 运算符以及 LaTeX 的分组和上下标符号 |
+
+```css
+.notes-editor {
+  --jot-syntax-keyword: #694395;
+  --jot-syntax-comment: #52636f;
+}
+
+.notes-editor[data-theme="dark"] {
+  color-scheme: dark;
+  --jot-syntax-keyword: #d6a6ff;
+  --jot-syntax-comment: #9caec3;
+}
+```
+
+未设置的变量使用当前 `color-scheme` 对应的默认颜色。运行时修改变量只更新文字颜色，无需重新解析源码。
+
 ## 字体、行高与间距
 
 初始化通过 `theme.layout`、运行时通过 `editor.setLayoutStyle(...)` 修改排版参数，组件会同步更新各视图 CSS 及离屏高度估算：
