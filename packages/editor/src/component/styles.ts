@@ -234,6 +234,96 @@ export const MARKDOWN_EDITOR_CSS = `
   min-height: 100%;
   padding: 0;
 }
+.jot-image-preview-trigger,.jot-image-preview button {
+  box-sizing:border-box;
+  display:grid;
+  place-items:center;
+  border:1px solid rgb(255 255 255 / 14%);
+  border-radius:8px;
+  inline-size:36px;
+  block-size:36px;
+  padding:0;
+  background:rgb(22 24 29 / 60%);
+  color:#f7f8fa;
+  cursor:pointer;
+  transition:background-color .16s ease;
+}
+.jot-image-preview-trigger {position:absolute;z-index:3;background:rgb(22 24 29 / 46%);border-radius:6px}
+.jot-image-preview-trigger svg,.jot-image-preview button svg {width:55%;height:55%;pointer-events:none}
+.jot-image-preview-trigger:not(:disabled):is(:hover,:focus-visible),
+.jot-image-preview button:not(:disabled):is(:hover,:focus-visible) {background:rgb(32 36 43 / 85%)}
+.jot-image-preview-trigger[hidden],.jot-image-preview [hidden],
+.jot-markdown-editor:not([data-jot-editor-mode="live-preview"]) > .jot-image-preview-trigger {display:none}
+.jot-image-preview button:disabled {color:#c0c3c9;opacity:.38;cursor:default}
+.jot-image-preview {
+  box-sizing:border-box;
+  inline-size:min(96vw,1600px);
+  block-size:94vh;
+  max-inline-size:none;
+  max-block-size:none;
+  border:1px solid rgb(255 255 255 / 16%);
+  border-radius:12px;
+  padding:0;
+  overflow:hidden;
+  background:#111216;
+  color:#f7f8fa;
+}
+.jot-image-preview::backdrop {background:rgb(0 0 0 / 74%)}
+.jot-image-preview__viewport {position:absolute;inset:0;display:flex;overflow:auto;overscroll-behavior:contain}
+.jot-image-preview__viewport :is(img,p) {flex:none;margin:auto}
+.jot-image-preview__viewport img {display:block;height:auto;max-width:none;max-height:none}
+.jot-image-preview__viewport p {padding:24px 12px;text-align:center}
+.jot-image-preview__header {
+  position:absolute;
+  inset:10px 12px auto;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  pointer-events:none;
+}
+.jot-image-preview__caption,.jot-image-preview__count {
+  min-inline-size:0;
+  border-radius:6px;
+  background:rgb(22 24 29 / 65%);
+  padding:4px 8px;
+  font-size:12px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.jot-image-preview__caption {max-inline-size:min(48vw,36rem)}
+.jot-image-preview__count {flex:none}
+.jot-image-preview__header :is(.jot-image-preview__caption,.jot-image-preview__count):empty {display:none}
+.jot-image-preview__close {margin-inline-start:auto;pointer-events:auto}
+.jot-image-preview__previous,.jot-image-preview__next {position:absolute;top:50%;transform:translateY(-50%)}
+.jot-image-preview__previous {left:12px}
+.jot-image-preview__next {right:12px}
+.jot-image-preview__toolbar {
+  position:absolute;
+  bottom:12px;
+  left:50%;
+  transform:translateX(-50%);
+  display:flex;
+  align-items:center;
+  gap:3px;
+  border:1px solid rgb(255 255 255 / 14%);
+  border-radius:10px;
+  padding:4px;
+  background:rgb(22 24 29 / 62%);
+}
+.jot-image-preview__toolbar button {border-color:transparent;background:transparent}
+.jot-image-preview__toolbar output {min-width:3em;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.jot-image-preview__feedback {
+  position:absolute;
+  bottom:66px;
+  left:50%;
+  transform:translateX(-50%);
+  background:rgb(22 24 29 / 80%);
+  border-radius:6px;
+  padding:6px 10px;
+  white-space:nowrap;
+  font-size:12px;
+}
 .jot-command-overlay{position:absolute;inset:0;z-index:20;background:#0003;display:flex;align-items:flex-start;justify-content:center;padding:16px;box-sizing:border-box}
 .jot-command-overlay[hidden]{display:none}
 .jot-command-dialog{width:min(560px,100%);max-height:100%;overflow:auto;padding:12px;box-sizing:border-box;border:1px solid #8886;border-radius:8px;background:var(--jot-background,Canvas);color:var(--jot-text-color,CanvasText);box-shadow:0 8px 30px #0002;font:13px/1.45 system-ui,sans-serif}

@@ -473,3 +473,46 @@ fn attribute<'a>(node: &'a editor_protocol::RenderNode, name: &str) -> Option<&'
         .find(|attribute| attribute.name == name)
         .map(|attribute| &attribute.value)
 }
+
+#[test]
+fn document_images_are_source_ordered_and_keep_exact_source_ranges() {
+    let source = "![first](one.svg)\n\n``` md\n![code](not-an-image.svg)\n```\n\n> ![second](two.svg)\n\n<img src=\"three.svg\" alt=\"third\">";
+    let profile = editor_protocol::SyntaxProfile {
+        enabled_extensions: vec![editor_protocol::ExtensionVersion {
+            id: "html-inline".into(),
+            version: "1.0.0".into(),
+        }],
+        ..Default::default()
+    };
+    let document = EditorDocument::open(DocumentId("images".to_owned()), source, profile).unwrap();
+    let patch = document
+        .project(&ProjectionRequest {
+            revision: Revision(0),
+            view_revision: 1,
+            mode: ProjectionMode::Hybrid,
+            active_range: None,
+            slices: vec![slice("0", ProjectionAxis::DocumentImages, 0, 4, 0)],
+        })
+        .unwrap();
+    let RenderOperation::ReplaceChildren {
+        total_children,
+        inserted,
+        ..
+    } = &patch.operations[0];
+    assert_eq!(*total_children, 3);
+    let spans = inserted
+        .iter()
+        .map(|image| {
+            assert_eq!(image.kind, "image");
+            &source[image.source_range.from as usize..image.source_range.to as usize]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        spans,
+        vec![
+            "![first](one.svg)",
+            "![second](two.svg)",
+            "<img src=\"three.svg\" alt=\"third\">"
+        ]
+    );
+}

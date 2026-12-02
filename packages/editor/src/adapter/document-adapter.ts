@@ -406,7 +406,8 @@ export class EditorDocumentAdapter {
     if (patch === undefined || patch.viewRevision !== this.#viewRevision) {
       return { projectionChanged: false };
     }
-    if (patch.operations.every(({ axis }) => axis === "heading-section" || axis === "heading-outline")) {
+    if (patch.operations.every(({ axis }) =>
+      axis === "heading-section" || axis === "heading-outline" || axis === "document-images")) {
       return { projectionChanged: false, renderPatch: patch };
     }
     if (!this.projection.apply(patch)) return { projectionChanged: false };

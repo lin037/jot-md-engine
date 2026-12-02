@@ -40,6 +40,10 @@ Place a single caret inside a Markdown link or autolink in the editor and press 
 
 Set `livePreview.onOpenLink` to handle link opening in the host application. By default, the editor opens the link in a new tab.
 
+### Viewing Images
+
+In Live Preview, hover over an image and click the preview icon in its top-right corner. Use the viewer to switch images in document order, zoom, view at original size, or copy the current image's source. Click the image itself to edit its Markdown. Press Esc or click **Close** to return to your previous caret position.
+
 ### Search & Replace
 
 Search operates directly on the Markdown source. In Live Preview, matches are highlighted in the rendered content when possible; if a match falls inside hidden syntax delimiters or raw formula markup, the block expands temporarily so you can see and edit it. All-match replacement (`Replace all`) is recorded as a single undo step. Search remains available in read-only mode.
