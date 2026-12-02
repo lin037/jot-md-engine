@@ -190,6 +190,9 @@ function optional_shortcuts_and_new_formats_use_registered_commands(): void {
   equal(text(execute("format.task-list", "+ [x] item", 6).state), "item");
   equal(text(execute("format.paragraph", "  #### title", 8).state), "  title");
   equal(execute("format.heading-4", "#### title", 5).result.edits?.length, 0);
+  equal(text(type(execute("format.heading-2", "").state, "标题")), "## 标题");
+  equal(text(type(execute("format.heading-1", "  ### title", 4).state, "new ")), "  # new title");
+  equal(text(type(execute("format.paragraph", "  ### title", 4).state, "new ")), "  new title");
 }
 
 inserted_blocks_accept_the_first_keystroke_at_their_content();
