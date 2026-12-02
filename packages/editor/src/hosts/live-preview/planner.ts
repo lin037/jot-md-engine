@@ -314,17 +314,12 @@ export function planLivePreview(input: LivePreviewPlanInput): LivePreviewPlan {
   };
 
   const sourceCompanionIds = new Set<string>();
-  // An edge is an insertion point beside the image. Only its interior (or
-  // an explicitly revealed range) needs the editable Markdown and preview.
-  const editingImage = (range: TextRange): boolean => activeSourceRange !== undefined &&
-    range.from < activeSourceRange.to && activeSourceRange.from < range.to;
+  // A collapsed caret at either edge can continue into the image source.
+  const editingImage = (range: TextRange): boolean =>
+    activeSourceRange !== undefined && rangesTouch(range, activeSourceRange);
   const addSourceCompanionImages = (node: RenderNode): void => {
-    let added = false;
     const visitImage = (candidate: RenderNode): void => {
-      if (
-        !added && candidate.kind === "image" && !sourceCompanionIds.has(candidate.id) && activeSourceRange !== undefined &&
-        editingImage(candidate.sourceRange)
-      ) {
+      if (candidate.kind === "image" && !sourceCompanionIds.has(candidate.id) && editingImage(candidate.sourceRange)) {
         // A quote or a continued list can span several physical lines.
         // Keep the preview on the image's line so it inherits that line's layout.
         const imageLine = physicalSourceLines(input.source, candidate.sourceRange);
@@ -346,10 +341,9 @@ export function planLivePreview(input: LivePreviewPlanInput): LivePreviewPlan {
             },
           });
           sourceCompanionIds.add(candidate.id);
-          added = true;
         }
       }
-      if (!added && candidate.content.type === "structured") {
+      if (candidate.content.type === "structured") {
         candidate.content.children.forEach(visitImage);
       }
     };

@@ -76,6 +76,62 @@ try {
     close(pending.caret.left,after.caret.left,'caret horizontal position');
     close(pending.caret.top,after.caret.top,'caret vertical position');
   };
+  const imageMarkdown='![photo](data:image/svg+xml;base64,'+
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="42"/>').toString('base64')+')';
+  const imageSource='before\n\nleft '+imageMarkdown+' right\n\nafter';
+  const imageStart=imageSource.indexOf(imageMarkdown), imageEnd=imageStart+imageMarkdown.length;
+  const imageState=()=>c.evaluate(`(() => {
+    const image=view.contentDOM.querySelector('img[alt=photo]');
+    return {head:view.state.selection.main.head, companion:image?.classList.contains('jot-live-preview-widget--source-companion'),
+      text:image?.closest('.cm-line')?.textContent, value:editor.value};
+  })()`);
+  const settleImage=async()=>{await c.evaluate('editor.settled()');await frame()};
+  const previewReady=()=>wait("view.contentDOM.querySelector('img[alt=photo]')?.naturalWidth>0");
+  for (const [side,expected] of [['left',imageStart],['right',imageEnd],['center',imageStart+2]]) {
+    await load(imageSource,0);
+    await previewReady();
+    const point=await c.evaluate(`(() => {
+      const r=view.contentDOM.querySelector('img[alt=photo]').getBoundingClientRect();
+      return { x:${side==='left' ? 'r.left-1' : side==='right' ? 'r.right+1' : '(r.left+r.right)/2'},
+        y:(r.top+r.bottom)/2 };
+    })()`);
+    await c.command('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    for(const type of ['mousePressed','mouseReleased']) {
+      await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+    }
+    await settleImage();
+    const actual=await imageState();
+    assert.equal(actual.head,expected,side+' mouse target maps to its source offset');
+    assert(actual.companion && actual.text.includes(imageMarkdown),side+' mouse target shows editable Markdown and its preview');
+    assert.equal(actual.value,imageSource);
+  }
+  for (const [outside,direction,edge,away] of [
+    [imageStart-1,'ArrowRight',imageStart,'ArrowLeft'],
+    [imageEnd+1,'ArrowLeft',imageEnd,'ArrowRight'],
+  ]) {
+    await load(imageSource,outside);
+    await previewReady();
+    await key(direction);
+    await settleImage();
+    const actual=await imageState();
+    assert.equal(actual.head,edge,direction+' reaches the adjacent image boundary');
+    assert(actual.companion && actual.text.includes(imageMarkdown),direction+' exposes editable Markdown');
+    await key(away);
+    await settleImage();
+    const returned=await imageState();
+    assert.equal(returned.head,outside);
+    assert.equal(returned.companion,false,'the image returns to preview when the caret leaves its boundary');
+  }
+  await load(imageSource,imageStart);
+  await key('ArrowRight');await key('ArrowRight');
+  await c.command('Input.insertText',{text:'new '});
+  await wait(`editor.confirmedValue===${JSON.stringify(imageSource.replace('![photo]','![new photo]'))}`);
+
+  const nextImage=imageMarkdown.replace('[photo]','[next]');
+  await load(imageSource.slice(0,imageEnd)+nextImage+imageSource.slice(imageEnd),imageEnd);
+  const companions=await c.evaluate(`[...view.contentDOM.querySelectorAll('img.jot-live-preview-widget--source-companion')].map(image=>image.alt)`);
+  assert.deepEqual(companions,['photo','next'],'both images keep their preview at a shared source boundary');
+
   // Match the async lifecycle of Mermaid with a fixed-height diagram so
   // the assertions are independent of the renderer's chosen SVG layout.
   const lead=Array.from({length:29},(_,i)=>'Paragraph '+i).join('\n\n')+'\n\n';
