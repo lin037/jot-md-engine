@@ -153,6 +153,24 @@ function blockTerminatorEnd(source: string, range: LivePreviewBlockReplacement):
     : range.to + 1;
 }
 
+/** Find the final content row of a closed container with no following row. */
+export function resolveLivePreviewTrailingFenceBody(
+  source: string,
+  nodes: readonly RenderNode[],
+  head: number,
+): LivePreviewBlockReplacement | undefined {
+  if (source.endsWith("\n")) return undefined;
+  const line = sourceLineAt(source, head);
+  for (const model of closedContainers(nodes)) {
+    const contentFrom = Number(model.contentRange.from), contentTo = Number(model.contentRange.to);
+    if (Number(model.sourceRange.to) === source.length &&
+        contentFrom <= head && head <= contentTo && contentTo <= line.to) {
+      return { from: Math.max(line.from, contentFrom), to: contentTo };
+    }
+  }
+  return undefined;
+}
+
 export interface LivePreviewBlockExit {
   readonly from: number;
   readonly insert: string;

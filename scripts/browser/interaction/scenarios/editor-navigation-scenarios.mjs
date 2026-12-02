@@ -110,6 +110,94 @@ export async function runNavigationScenarios({c,load,settle,confirmed,key,screen
   results.push({case:'opening-navigation-'+kind,...await snapshot()});
  }
 
+ const fenceExits = [];
+ const expectedFenceExits = [];
+ for (const [kind, block, body, suffix] of [
+  ['backticks at EOF', '``` js\nalpha\nbeta\n```', 'beta', ''],
+  ['tildes at EOF', '~~~js\nalpha\nbeta\n~~~', 'beta', ''],
+  ['explicit closer at EOF', '``` rust begin\nalpha\n``` end', 'alpha', ''],
+  ['quoted code at EOF', '> ```\n> alpha\n> ```', 'alpha', ''],
+  ['empty body at EOF', '```\n\n```', '', ''],
+  ['math dollars at EOF', '$$\nx + y\n$$', 'x + y', ''],
+  ['math brackets at EOF', '\\[\nx + y\n\\]', 'x + y', ''],
+  ['Mermaid at EOF', '``` mermaid\nflowchart TD\nA --> B\n```', 'A --> B', ''],
+  ['existing empty row', '```\nalpha\n```', 'alpha', '\n'],
+  ['existing paragraph', '```\nalpha\n```', 'alpha', '\nafter'],
+ ]) {
+  const source = block + suffix;
+  const bodyEnd = block.lastIndexOf('\n');
+  const bodyFrom = bodyEnd - body.length;
+  await load(source);
+  await startAt(String(bodyFrom + Math.min(2, body.length)));
+  await press('ArrowDown');
+  const expectedSource = block + (suffix || '\n');
+  const exit = await snapshot();
+  expectedFenceExits.push({kind, source: expectedSource, lineFrom: block.length + 1});
+  fenceExits.push({kind, source: exit.source, lineFrom: await c.evaluate('view.state.doc.lineAt(view.state.selection.main.head).from')});
+  if (exit.source === expectedSource && exit.head >= block.length + 1) {
+   if (!suffix) {
+    await press('ArrowDown');
+    assert.equal((await snapshot()).source, expectedSource, kind + ': a second Down does not append another row');
+   }
+   await type('outside');
+   assert.equal((await snapshot()).source, expectedSource.slice(0, exit.head) + 'outside' + expectedSource.slice(exit.head),
+    kind + ': typing goes to the block-external row');
+  }
+  results.push({case: 'keyboard-fence-down-' + kind, ...exit});
+ }
+ assert.deepEqual(fenceExits, expectedFenceExits, 'Down from the final body row reaches the first row outside the closed block');
+
+ for (const fresh of [false, true]) {
+  const partial = fresh ? '' : '~~~\nfirst\nlast\n~~~';
+  await load(partial);
+  await startAt(String(fresh ? 0 : partial.lastIndexOf('\n')));
+  await c.evaluate(`(() => {
+    const send = worker.postMessage, queued = [];
+    worker.postMessage = (...args) => queued.push(args);
+    window.releaseFenceMessages = () => {
+      delete worker.postMessage;
+      for (const args of queued) send.apply(worker, args);
+    };
+  })()`);
+  try {
+   if (fresh) {
+    await c.command('Input.insertText', {text: '~~~'});
+    await key('Enter');
+   }
+   await c.command('Input.insertText', {text: 'Z'});
+   assert.equal(await c.evaluate('editor.confirmedValue'), partial);
+   await key('ArrowDown');
+   await c.command('Input.insertText', {text: 'outside'});
+   const expected = (fresh ? '~~~\nZ\n~~~' : '~~~\nfirst\nlastZ\n~~~') + '\noutside';
+   assert.equal((await snapshot()).source, expected, 'Down exits before the Worker confirms the last edit');
+  } finally {
+   await c.evaluate('releaseFenceMessages()');
+  }
+  await confirmed();
+ }
+
+ // In a narrow pane a single formula source row has several visual stops.
+ const width = await c.evaluate("document.querySelector('#integration').style.width");
+ await c.evaluate("document.querySelector('#integration').style.width='240px'");
+ try {
+  const formula = '$$\n' + 'x + '.repeat(32) + 'y\n$$';
+  await load(formula);
+  await startAt('3');
+  const initial = await snapshot();
+  await press('ArrowDown');
+  let current = await snapshot();
+  assert.equal(current.source, formula, 'Down inside a wrapped formula does not append a row');
+  assert(current.caret.top > initial.caret.top, 'Down visits the next visual row');
+  for (let i = 0; i < 12 && current.source === formula; i++) {
+   await press('ArrowDown');
+   current = await snapshot();
+  }
+  assert.equal(current.source, formula + '\n', 'Down exits after the last visual row');
+  assert.equal(current.head, current.source.length);
+ } finally {
+  await c.evaluate(`document.querySelector('#integration').style.width=${JSON.stringify(width)}`);
+ }
+
  const codeSource='before\n\n``` rust begin\nfn main() {}\n``` end\n\nafter';
  const openFrom=codeSource.indexOf('``` rust begin'),bodyFrom=codeSource.indexOf('fn main()');
  await load(codeSource);await clickBodyText('fn main()');await press('ArrowUp');await press('Home');

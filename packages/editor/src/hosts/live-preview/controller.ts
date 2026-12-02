@@ -2,6 +2,7 @@ import { sourceSnapshot } from "../shared/source-snapshot.js";
 import { selectionMatchesSearchQuery } from "../shared/search-engine.js";
 import type { ProjectionSlice, RenderNode, Revision, Utf16Offset } from "@jot-md/editor-protocol";
 import { countColumn, EditorSelection, Text, Transaction, type ChangeSpec, type EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { getIndentUnit, indentString, indentUnit, syntaxTree } from "@codemirror/language";
 import { movedOrderedListNumber, orderedListLine, resolveListEnter, type OrderedListLine } from "../../components/list-commands.js";
@@ -109,7 +110,9 @@ import {
   resolveLivePreviewBlockExit,
   resolveLivePreviewOpeningNavigation,
   resolveLivePreviewOpeningRange,
+  resolveLivePreviewTrailingFenceBody,
   resolveLivePreviewVerticalNavigation,
+  type LivePreviewBlockReplacement,
 } from "./vertical-navigation.js";
 import {
   livePreviewRange,
@@ -249,6 +252,7 @@ export class LivePreviewController {
   // protected-range policy。否则连续大粘贴时既可能清空投影，又可能用旧 cell
   // sourceRange 拦截新文本。
   #awaitingConfirmation = false;
+  #pendingTrailingFenceBody: LivePreviewBlockReplacement | undefined;
   #lastProjectionKey = "";
   // 根节点投影与 table 的稀疏行/cell 详情使用不同粒度：根窗口较粗以限制协议
   // 往返，详情窗口较细以避免滚入同一根窗口时长期只能显示纯文本兜底。
@@ -1083,6 +1087,7 @@ export class LivePreviewController {
       this.#mappedTableCellElement = undefined;
       this.#tableSelectionKey = "";
       this.#awaitingConfirmation = false;
+      this.#pendingTrailingFenceBody = undefined;
       this.#refreshRequested = false;
       this.#refreshNeedsProjection = false;
       this.#refreshAfterConfirmation = false;
@@ -1459,6 +1464,7 @@ export class LivePreviewController {
       // old viewport intent. Once editing starts, it must never move the page
       // after the input transaction; ordinary typing is not typewriter mode.
       this.#cancelTableReveal();
+      this.#pendingTrailingFenceBody = this.#enabled ? this.#mapTrailingFenceBody(update) : undefined;
       this.#source = sourceSnapshot(update.view);
       this.#sourceVersion += 1;
       this.#awaitingConfirmation = true;
@@ -1815,6 +1821,7 @@ export class LivePreviewController {
     // latest revision permanently in raw source.
     if (this.#sourceIsConfirmed()) {
       this.#awaitingConfirmation = false;
+      this.#pendingTrailingFenceBody = undefined;
       this.#optimisticTableCell = undefined;
       this.#refreshAfterConfirmation = false;
       this.#tableInputFastPath = false;
@@ -2057,7 +2064,10 @@ export class LivePreviewController {
     const pendingMappedInput = this.#awaitingConfirmation &&
       this.#tableIme?.active === true &&
       this.#selectionTableCell(view) !== undefined;
-    if (this.#awaitingConfirmation && !pendingMappedInput) return false;
+    if (this.#awaitingConfirmation && !pendingMappedInput) {
+      return event.key === "ArrowDown" && this.#pendingTrailingFenceBody !== undefined &&
+        this.#navigatePresentationBoundary(view, event);
+    }
     if (event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey &&
         !this.#searchSourceReveal && view.hasFocus &&
         !view.state.readOnly && view.state.selection.ranges.length === 1) {
@@ -2826,25 +2836,82 @@ export class LivePreviewController {
     return event.key.startsWith("Arrow") ? tableLivePreviewCommand(event) : undefined;
   }
 
+  #mapTrailingFenceBody(update: ViewUpdate): LivePreviewBlockReplacement | undefined {
+    const { doc, selection } = update.startState;
+    const line = doc.lineAt(selection.main.head);
+    const nextDoc = update.state.doc;
+    if (nextDoc.lines !== doc.lines) {
+      if (line.number === doc.lines && update.transactions.some(tr => tr.isUserEvent("input.code.fence"))) {
+        const empty = nextDoc.line(nextDoc.lines - 1);
+        return { from: empty.from, to: empty.to };
+      }
+      return undefined;
+    }
+    if (line.number !== doc.lines - 1) return undefined;
+    const body = this.#awaitingConfirmation ? this.#pendingTrailingFenceBody :
+      resolveLivePreviewTrailingFenceBody(this.#source, this.#visibleNodes, selection.main.head);
+    if (body === undefined) return undefined;
+
+    let inline = true;
+    update.changes.iterChangedRanges((from, to) => {
+      if (from < body.from || to > body.to) inline = false;
+    });
+    if (!inline) return undefined;
+    const from = update.changes.mapPos(body.from, -1), to = update.changes.mapPos(body.to, 1);
+    const nextLine = nextDoc.line(line.number);
+    // The confirmed opener and closer stayed in place. Keep the body proof
+    // only while this row cannot become a delimiter or alter a quote prefix.
+    const previous = doc.sliceString(line.from, Math.min(line.to, line.from + 256));
+    const text = nextDoc.sliceString(nextLine.from, Math.min(nextLine.to, nextLine.from + 256));
+    const prefix = text.trimStart(), previousPrefix = previous.trimStart();
+    if (previousPrefix.startsWith(">") || /^[>`~$\\]/u.test(prefix) ||
+        previous.slice(0, previous.length - previousPrefix.length) !== text.slice(0, text.length - prefix.length) ||
+        (prefix.length === 0 && nextLine.length > text.length)) return undefined;
+    return { from, to };
+  }
+
   #navigatePresentationBoundary(view: EditorView, event: KeyboardEvent): boolean {
     if (this.#searchSourceReveal || event.altKey || event.ctrlKey || event.metaKey ||
         view.state.selection.ranges.length !== 1 ||
         (!view.state.selection.main.empty && !event.shiftKey) ||
         !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
-        !this.#editPolicy.hasNavigation) return false;
+        (!this.#editPolicy.hasNavigation && this.#pendingTrailingFenceBody === undefined)) return false;
     const mac = /Mac|iPhone|iPad/.test(view.dom.ownerDocument.defaultView?.navigator.platform ?? "");
     if (this.#options.commands?.shortcutForEvent(event, mac) !== undefined) return false;
     const selection = view.state.selection.main;
     const forward = event.key === "ArrowDown" || event.key === "ArrowRight" || event.key === "End";
     const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
     const lineBoundary = event.key === "Home" || event.key === "End";
+    const caret = vertical ? view.coordsAtPos(selection.head, selection.assoc || 1) : null;
     if (vertical) {
-      const caret = view.coordsAtPos(selection.head);
       const pane = view.scrollDOM.getBoundingClientRect();
       // Offscreen motion first follows the existing reveal/measure path.
       if (caret === null || caret.bottom < pane.top || caret.top > pane.bottom) return false;
     }
     const moved = vertical ? view.moveVertically(selection, forward) : undefined;
+    if (event.key === "ArrowDown" && !event.shiftKey && !view.state.readOnly && moved !== undefined && caret !== null) {
+      const body = this.#awaitingConfirmation ? this.#pendingTrailingFenceBody :
+        resolveLivePreviewTrailingFenceBody(this.#source, this.#visibleNodes, selection.head);
+      if (body !== undefined && body.from <= selection.head && selection.head <= body.to) {
+        const doc = view.state.doc;
+        const next = view.coordsAtPos(moved.head, moved.assoc || 1);
+        // A wrapped body row still has native visual stops before the closer.
+        const withinWrappedRow = doc.lineAt(moved.head).from === doc.lineAt(selection.head).from &&
+          next !== null && (next.top + next.bottom) / 2 > caret.bottom;
+        if (!withinWrappedRow) {
+          event.preventDefault();
+          view.dispatch({
+            changes: { from: doc.length, insert: "\n" },
+            selection: { anchor: doc.length + 1 },
+            scrollIntoView: true,
+            userEvent: "input.block.exit",
+            annotations: isolateHistory.of("full"),
+          });
+          return true;
+        }
+      }
+    }
+    if (this.#awaitingConfirmation) return false;
     const opening = vertical ? resolveLivePreviewOpeningNavigation(
       this.#source, this.#visibleNodes, selection.head, moved?.head, forward ? "down" : "up",
     ) : undefined;
