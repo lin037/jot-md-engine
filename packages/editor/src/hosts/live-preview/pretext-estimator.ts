@@ -47,6 +47,7 @@ export class LivePreviewPreTextEstimator {
   }>();
   #geometryVersion = -1;
   #geometryBlocks: readonly IndexedBlock[] = [];
+  #fenceBlocks: readonly IndexedBlock[] = [];
 
   constructor(session: EditorDocumentSession, options: LivePreviewOptions) {
     this.#session = session;
@@ -93,11 +94,12 @@ export class LivePreviewPreTextEstimator {
   geometry(
     view: EditorView,
     visible: LivePreviewSelectionRange,
-    measuredHeight?: (block: GeometryBlock) => number | undefined,
+    measuredHeight?: (block: Pick<GeometryBlock, "id" | "kind" | "contentVersion">) => number | undefined,
   ): readonly LivePreviewGeometryGap[] {
     const { text, blocks: index } = this.#session.adapter;
     if (this.#geometryVersion !== index.version) {
       this.#geometryBlocks = index.blocks.filter((block) => isBlockWidgetKind(block.kind));
+      this.#fenceBlocks = index.blocks.filter((block) => block.kind === "fenced-code");
       this.#geometryVersion = index.version;
     }
     const style = this.#textStyle(view);
@@ -170,6 +172,14 @@ export class LivePreviewPreTextEstimator {
       }
     }
     this.#trimGeometryCache(candidates.map((block) => block.id));
+    // Only rendered fences have a remembered widget height. Plain code
+    // keeps its native lines when it leaves the projection window.
+    if (measuredHeight !== undefined) {
+      for (const block of nearestGeometryCandidates(this.#fenceBlocks, visible, maximum)) {
+        const height = block.dirty ? undefined : measuredHeight(block);
+        if (height !== undefined) geometry.push({ ...block, estimatedHeight: height });
+      }
+    }
     return geometry
       .sort((left, right) => Number(left.sourceRange.from) - Number(right.sourceRange.from))
       .map((block) => ({
@@ -187,6 +197,7 @@ export class LivePreviewPreTextEstimator {
     this.#geometryCache.clear();
     this.#geometryVersion = -1;
     this.#geometryBlocks = [];
+    this.#fenceBlocks = [];
   }
 
   #textStyle(view: EditorView): LivePreviewTextStyle {
@@ -361,7 +372,12 @@ function geometryNode(
 
 function geometryChildCount(kind: string, text: Utf16TextModel, range: TextRange): number {
   switch (kind) {
-    case "table":
+    case "table": {
+      const to = Number(range.to);
+      const end = text.text[to - 1] === "\n" ? to - 1 : to;
+      // The delimiter row has no rendered box.
+      return Math.max(1, physicalLineCount(text, Number(range.from), end) - 1);
+    }
     case "block-quote":
       return Math.max(1, physicalLineCount(text, Number(range.from), Number(range.to)));
     default:

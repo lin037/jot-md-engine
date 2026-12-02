@@ -26,11 +26,15 @@ export interface DomVirtualListOptions<T> {
   readonly estimatedItemHeight: number;
   readonly axis?: VirtualAxis | undefined;
   readonly overscanPixels?: number | undefined;
+  /** An outer virtual axis owns the scroll position outside mounted items. */
+  readonly anchorScrollWithinItems?: boolean | undefined;
   readonly getItem: (index: number) => T | undefined;
   readonly itemKey: (item: T, index: number) => string;
   readonly itemLayoutKey?: ((item: T, index: number) => string) | undefined;
   readonly estimateItemHeight?: ((item: T, index: number) => number) | undefined;
   readonly measurementContextKey?: (() => string) | undefined;
+  /** Wait for the actual contents of an item before accepting its height. */
+  readonly canMeasure?: (element: HTMLElement) => boolean;
   readonly loadRange: (from: number, toExclusive: number) => Promise<void>;
   readonly loadContextKey?: (() => string) | undefined;
   readonly renderItem: (item: T, index: number) => HTMLElement;
@@ -93,8 +97,8 @@ export class DomVirtualList<T> {
           let changed = false;
           let anchorAdjustment = 0;
           const localTop = localScrollTop(options.host, options.scrollElement);
-          const anchorIndex = this.axis.indexAt(localTop);
-          const preserveEnd = preservesScrollEnd(options.scrollElement);
+          const anchorIndex = this.#scrollAnchorIndex(localTop);
+          const preserveEnd = options.anchorScrollWithinItems !== true && preservesScrollEnd(options.scrollElement);
           const scrollGeneration = this.#scrollGeneration;
           for (const entry of entries) {
             if (entry.target === options.host || entry.target === options.scrollElement) {
@@ -102,6 +106,7 @@ export class DomVirtualList<T> {
               continue;
             }
             const element = entry.target as HTMLElement;
+            if (options.canMeasure?.(element) === false) continue;
             const index = Number(element.dataset["jotVirtualIndex"]);
             if (Number.isSafeInteger(index) && index >= 0 && index < this.axis.count) {
               // A fold or structural splice may have remapped this slot since
@@ -131,14 +136,14 @@ export class DomVirtualList<T> {
             }
           }
           if (!changed) return;
-          if (!preserveEnd && anchorAdjustment !== 0) {
-            options.scrollElement.scrollTop += anchorAdjustment;
-          }
           this.#syncTrack(this.#lastWindow ?? this.axis.window(
-            localScrollTop(options.host, options.scrollElement),
+            localTop,
             options.scrollElement.clientHeight,
             options.overscanPixels ?? options.scrollElement.clientHeight,
           ));
+          if (!preserveEnd && anchorAdjustment !== 0) {
+            options.scrollElement.scrollTop += anchorAdjustment;
+          }
           if (preserveEnd) {
             scrollElementToEnd(options.scrollElement);
             this.#scheduleEndCorrection(options.scrollElement, scrollGeneration);
@@ -380,10 +385,11 @@ export class DomVirtualList<T> {
     let estimateChanged = false;
     let anchorAdjustment = 0;
     const localTop = localScrollTop(this.#options.host, this.#options.scrollElement);
-    const anchorIndex = this.axis.indexAt(localTop);
-    const preserveEnd = preservesScrollEnd(this.#options.scrollElement);
+    const anchorIndex = this.#scrollAnchorIndex(localTop);
+    const preserveEnd = this.#options.anchorScrollWithinItems !== true && preservesScrollEnd(this.#options.scrollElement);
     const scrollGeneration = this.#scrollGeneration;
     const retained = new Set<string>();
+    const measure: Array<{ index: number; element: HTMLElement }> = [];
     // 以本次 commit 已确认的最后一个节点为基准定位每项。updateItem 可能同步协调
     // 后代并使更新前保存的游标失效；前一个根级兄弟仍是稳定锚点。
     let previous: ChildNode = this.#beforeSpacer;
@@ -459,29 +465,9 @@ export class DomVirtualList<T> {
       }
       previous = entry.element;
       this.#resizeObserver?.observe(entry.element);
-      if (this.#resizeObserver === undefined) {
-        const wasMeasured = this.axis.isMeasured(index);
-        const before = this.axis.sizeAt(index);
-        const height = outerBlockSize(
-          entry.element,
-          entry.element.getBoundingClientRect().height,
-        );
-        if (height > 0) {
-          const sizeChanged = this.axis.setSize(index, height);
-          if (!wasMeasured) {
-            this.#recordMeasurement(before, height);
-            estimateChanged = true;
-          }
-          if (sizeChanged) {
-            estimateChanged = true;
-            anchorAdjustment += scrollAnchorAdjustment(
-              anchorIndex,
-              index,
-              before,
-              height,
-            );
-          }
-        }
+      if (this.#resizeObserver === undefined ||
+          (this.#options.anchorScrollWithinItems === true && item !== undefined && !this.axis.isMeasured(index))) {
+        measure.push({ index, element: entry.element });
       }
     }
     const afterReference = previous.nextSibling;
@@ -495,12 +481,38 @@ export class DomVirtualList<T> {
         removedItems += 1;
       }
     }
+    // Measure newly painted rows together. The parent axis should see the
+    // final row window and its scroll compensation in the same layout pass.
+    for (const { index, element } of measure) {
+      if (this.#options.canMeasure?.(element) === false) continue;
+      const wasMeasured = this.axis.isMeasured(index);
+      const before = this.axis.sizeAt(index);
+      const height = outerBlockSize(
+        element,
+        element.getBoundingClientRect().height,
+      );
+      if (height > 0) {
+        const sizeChanged = this.axis.setSize(index, height);
+        if (!wasMeasured) {
+          this.#recordMeasurement(before, height);
+          estimateChanged = true;
+        }
+        if (sizeChanged) {
+          estimateChanged = true;
+          anchorAdjustment += scrollAnchorAdjustment(
+            anchorIndex,
+            index,
+            before,
+            height,
+          );
+        }
+      }
+    }
+    // Publish the new scroll extent before adjusting the physical viewport.
+    const committedWindow = this.#syncTrack(window);
     if (!preserveEnd && anchorAdjustment !== 0) {
       this.#options.scrollElement.scrollTop += anchorAdjustment;
     }
-    // 先把轴更新后的总高度写回上下 spacer，再进行“滚到底部”修正。否则浏览器会
-    // 先看到旧 scrollHeight，再在下一帧看到新 scrollHeight，原生滚动条就会跳动。
-    const committedWindow = this.#syncTrack(window);
     if (preserveEnd) {
       scrollElementToEnd(this.#options.scrollElement);
       this.#scheduleEndCorrection(this.#options.scrollElement, scrollGeneration);
@@ -543,6 +555,18 @@ export class DomVirtualList<T> {
     this.#estimatedHeightAbsErrorPx = 0;
     this.#estimatedHeightMaxErrorPx = 0;
     return metrics;
+  }
+
+  #scrollAnchorIndex(localTop: number): number {
+    const index = this.axis.indexAt(localTop);
+    if (this.#options.anchorScrollWithinItems !== true) return index;
+    // CodeMirror anchors outside the nested table. An estimated spacer
+    // inside the table has no painted row to anchor while the user scrolls.
+    if (localTop <= 0 || localTop >= this.axis.totalSize) return 0;
+    for (const { element, key, index: mountedIndex } of this.#elements.values()) {
+      if (mountedIndex === index && element.isConnected && !key.startsWith("placeholder:")) return index;
+    }
+    return 0;
   }
 
   #scheduleEndCorrection(element: HTMLElement, generation: number, attempt = 0): void {

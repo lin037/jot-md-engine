@@ -33,7 +33,13 @@ try {
     };
     // Preserve the microtask checkpoint between normal Worker message events.
     window.releaseWorker=async()=>{while(heldMessages.length){heldMessages.shift()();await Promise.resolve()}holdWorker=false};
-    window.editor=new MarkdownEditor({root,mode:'live-preview',session:{endpoint,documentId:'structural-test',generation:1,source:'',syntaxProfile:{id:'default',version:1,enabledExtensions:[]}},onError:error=>editorErrors.push(String(error))});
+    const diagramPlugin={id:'delayed-diagram',codeBlocks:[{languages:['diagram-test'],render({document}){
+      return new Promise(resolve=>{window.finishDiagram=()=>{
+        const diagram=document.createElement('div');diagram.style.height='572px';diagram.textContent='Test diagram';
+        resolve(diagram);
+      }});
+    }}]};
+    window.editor=new MarkdownEditor({root,mode:'live-preview',plugins:[diagramPlugin],session:{endpoint,documentId:'structural-test',generation:1,source:'',syntaxProfile:{id:'default',version:1,enabledExtensions:[]}},onError:error=>editorErrors.push(String(error))});
     await editor.open();window.view=editor.input.view;
   })()`);
   const frame=()=>c.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
@@ -70,6 +76,128 @@ try {
     close(pending.caret.left,after.caret.left,'caret horizontal position');
     close(pending.caret.top,after.caret.top,'caret vertical position');
   };
+  // Match the async lifecycle of Mermaid with a fixed-height diagram so
+  // the assertions are independent of the renderer's chosen SVG layout.
+  const lead=Array.from({length:29},(_,i)=>'Paragraph '+i).join('\n\n')+'\n\n';
+  const diagramSource=lead+'``` diagram-test\n'+Array.from({length:12},(_,i)=>'Diagram row '+i).join('\n')+'\n```';
+  const paneHeight=await c.evaluate("document.querySelector('#structural-test').style.height");
+  await c.evaluate("document.querySelector('#structural-test').style.height='385px'");
+  await load(diagramSource,diagramSource.lastIndexOf('\n'));
+  const scrollToBottom=async()=>{
+    await c.evaluate('view.scrollDOM.scrollTop=view.scrollDOM.scrollHeight');
+    await c.evaluate('editor.settled()');await frame();
+  };
+  await scrollToBottom();
+  const beforeExit=await c.evaluate('view.scrollDOM.scrollTop');
+  await c.evaluate(`(() => {
+    window.diagramExitFrames=[];
+    window.traceDiagramExit=true;
+    const sample=() => {
+      if (!traceDiagramExit) return;
+      diagramExitFrames.push(view.scrollDOM.scrollTop);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  })()`);
+  await key('ArrowDown');
+  await wait(`editor.confirmedValue===${JSON.stringify(diagramSource+'\n')} && !!window.finishDiagram`);
+  await c.evaluate('editor.settled()');await frame();
+  const exitFrames=await c.evaluate('traceDiagramExit=false; diagramExitFrames');
+  await scrollToBottom();
+  const nativeRow=() => c.evaluate(`(() => {
+    const row=[...view.contentDOM.querySelectorAll('.cm-line')].at(-1);
+    const rect=row.getBoundingClientRect();
+    return {top:rect.top,bottom:rect.bottom,scroll:view.scrollDOM.scrollTop};
+  })()`);
+  const beforeRender=await nativeRow();
+  await c.evaluate('finishDiagram()');
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=ready]')");
+  await c.evaluate('editor.settled()');await frame();
+  const afterRender=await nativeRow();
+
+  await scrollToBottom();
+  await c.evaluate("window.originalDiagram=view.contentDOM.querySelector('.jot-plugin-block'); !!originalDiagram");
+  const beforeInput=await nativeRow();
+  const diagramInput=await capture(()=>c.command('Input.insertText',{text:'outside'}));
+  const afterInput=await c.evaluate("view.contentDOM.querySelector('.jot-plugin-block')===originalDiagram");
+  assert.equal(diagramInput.after.value,diagramSource+'\noutside');
+  const failures=[];
+  if (!exitFrames.length || Math.min(...exitFrames)<beforeExit-40) failures.push({beforeExit,exitFrames});
+  if (Math.abs(afterRender.top-beforeRender.top)>1) failures.push({beforeRender,afterRender});
+  if (!afterInput || Math.abs(diagramInput.pending.scroll-beforeInput.scroll)>1) {
+    failures.push({sameDiagram:afterInput,beforeInput,pendingScroll:diagramInput.pending.scroll});
+  }
+  assert.deepEqual(failures,[],'exiting and writing below a diagram keeps the viewport stable');
+  // A previously rendered chart should have the same extent offscreen and
+  // while its asynchronous renderer is being attached again.
+  const scrollingSource=diagramSource+'\n\n'+lead.repeat(4)+'Scroll end';
+  await load(scrollingSource,diagramSource.length+2);
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=loading]')");
+  const followingLine = scrollingSource.indexOf('Paragraph 3',diagramSource.length+2);
+  await c.evaluate(`(() => {
+    view.contentDOM.blur();
+    view.scrollDOM.scrollTop=view.lineBlockAt(${followingLine}).top-75;
+  })()`);
+  await c.evaluate('editor.settled()');await frame();
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=loading]')");
+  const diagramCommit=await c.evaluate(`new Promise(resolve=>{
+    const block=view.contentDOM.querySelector('.jot-plugin-block');
+    const row=[...view.contentDOM.querySelectorAll('.cm-line')]
+      .find(line=>view.posAtDOM(line)===${followingLine});
+    if (!row) throw new Error('Expected a native paragraph below the chart');
+    const top=row.getBoundingClientRect().top;
+    const observer=new MutationObserver(()=>{
+      if (block.dataset.jotPluginState!=='ready') return;
+      observer.disconnect();
+      // Read the committed geometry before the next animation frame can fix it.
+      resolve({top,after:row.getBoundingClientRect().top,pane:view.scrollDOM.getBoundingClientRect().top});
+    });
+    observer.observe(block,{attributes:true,attributeFilter:['data-jot-plugin-state']});
+    finishDiagram();
+  })`);
+  assert(diagramCommit.top>=diagramCommit.pane,'the native paragraph starts in the viewport');
+  close(diagramCommit.after,diagramCommit.top,'first chart render anchors the unfocused viewport before paint');
+  await c.evaluate('editor.settled()');await frame();
+  const diagramHeight=await c.evaluate("view.contentDOM.querySelector('.jot-plugin-block').getBoundingClientRect().height");
+  const diagramAxisHeight=await c.evaluate(`view.lineBlockAt(${lead.length}).height`);
+  await scrollToBottom();
+  await wait("!view.contentDOM.querySelector('.jot-plugin-block')");
+  const offscreenHeight=await c.evaluate(`view.lineBlockAt(${lead.length}).height`);
+  close(offscreenHeight,diagramAxisHeight,'offscreen geometry retains the rendered chart height');
+  const wheel=await c.evaluate(`(() => {
+    const s=view.scrollDOM, pane=s.getBoundingClientRect();
+    const deltaY=view.lineBlockAt(${lead.length}).top+40-s.scrollTop;
+    return {type:'mouseWheel',x:pane.left+10,y:(pane.top+pane.bottom)/2,deltaY,deltaX:0};
+  })()`);
+  await c.command('Input.dispatchMouseEvent',wheel);
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=loading]')");
+  const remountHeight=await c.evaluate("view.contentDOM.querySelector('.jot-plugin-block').getBoundingClientRect().height");
+  close(remountHeight,diagramHeight,'chart re-entering via an upward wheel keeps its height during loading');
+
+  const adjacentStructures = [
+    ['formula', '$$\nx + 1\n$$', '\n'],
+    ['table', '| A | B |\n| --- | --- |\n| one | two |', '\n'],
+    ['quote', '> one\n> two', '\n\n'],
+    ['list', '- one\n- two', '\n\n'],
+    ['image', '![sample](/pretext-layout.svg)', '\n\n'],
+    ['image next line', '![sample](/pretext-layout.svg)', '\n'],
+  ];
+  const jumps = [];
+  for (const [kind, markup, separator] of adjacentStructures) {
+    const source = lead + markup + separator;
+    await load(source, source.length);
+    if (kind.startsWith('image')) {
+      await wait("!!view.contentDOM.querySelector('img[alt=sample]')?.naturalWidth");
+    }
+    await scrollToBottom();
+    const input = await capture(() => c.command('Input.insertText', {text:'outside'}));
+    assert.equal(input.after.value, source + 'outside');
+    const tops = [input.before.scroll, input.pending.scroll, input.after.scroll];
+    if (Math.max(...tops) - Math.min(...tops) > 2) jumps.push({kind, tops});
+  }
+  assert.deepEqual(jumps, [], 'writing below confirmed formulas, tables, quotes, lists and images keeps the scroll position');
+  await c.evaluate(`document.querySelector('#structural-test').style.height=${JSON.stringify(paneHeight)}`);
+
   await load("\\[x+1\\]\n\ntail", 3);
   assert.equal(await c.evaluate("!!view.contentDOM.querySelector('.jot-live-preview-source-math-block:not(.jot-live-preview-structural-line)')"),true);
   await c.command('Input.insertText', {text:'y'});

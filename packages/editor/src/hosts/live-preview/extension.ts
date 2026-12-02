@@ -326,6 +326,7 @@ function decorationState(
               ? { block: true, inclusiveStart: true, inclusiveEnd: false }
               : { inclusive: false }),
             jotLiveNode: item.nodeId,
+            jotLiveRenderedWidget: widget instanceof LivePreviewWidget && item.widget?.geometry !== true,
             jotLiveStructural: item.structural === true,
             jotLiveQuotePrefix: item.quotePrefix === true,
             jotLiveTaskMarker: item.widget?.kind === "task-marker",
@@ -417,6 +418,7 @@ function mapUnaffectedDecorations(
   // instead of exposing half a Markdown prefix or unstyling one code row.
   const invalidatedNodes = new Set<string>();
   const stableTaskMarkers = new Set<string>();
+  const adjacentWidgets = new Set<Decoration>();
   const unchangedSourceLines: Array<{ readonly from: number; readonly to: number }> = [];
   const affectedLineStarts = new Set(inlineOnly ? [] : changed.flatMap(range => [
     transaction.newDoc.lineAt(range.from).from,
@@ -432,6 +434,19 @@ function mapUnaffectedDecorations(
     invalidatedNodes.add(optimisticOpening.id);
   }
   value.decorations.between(0, transaction.startState.doc.length, (from, to, decoration) => {
+    // The damage window includes the neighboring LF. Preserve rendered
+    // content when the input is on the following line, outside the old range.
+    if (decoration.spec.jotLiveRenderedWidget === true) {
+      // A block owns its terminating LF. An inline image or formula may end
+      // just before that LF, which must remain intact for this fast path.
+      const block = decoration.spec.block === true;
+      const following = block ? to : to + 1;
+      if (edits.some(edit => following <= edit.from && edit.from <= to + 1) &&
+          (block || transaction.startState.doc.sliceString(to, following) === "\n") &&
+          edits.every(edit => following <= edit.from || edit.to + 1 < from)) {
+        adjacentWidgets.add(decoration);
+      }
+    }
     if (!inlineOnly && decoration.spec.jotLiveSourceLine === true) {
       const mappedFrom = transaction.changes.mapPos(from, 1);
       if (affectedLineStarts.has(mappedFrom)) {
@@ -510,6 +525,7 @@ function mapUnaffectedDecorations(
     !invalidatedNodes.has(decoration.spec.jotLiveNode as string) &&
     !mappedEdits.some(range => from < range.to && range.from < to);
   const keep = (from: number, to: number, value: Decoration): boolean => {
+    if (adjacentWidgets.has(value)) return true;
     if ((value.spec.jotLiveSourceLine === true || value.spec.jotLiveStructural === true) &&
         (invalidatedNodes.has(value.spec.jotLiveNode as string) ||
           (value.spec.jotLiveStructuralOwners as readonly string[] | undefined)?.some(id => invalidatedNodes.has(id)))) return false;

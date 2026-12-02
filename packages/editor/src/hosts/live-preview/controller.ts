@@ -123,6 +123,8 @@ import {
 
 type FoldRange = import("../folding/heading-fold.js").HeadingFoldRange;
 
+const MANUAL_SCROLL_QUIET_MS = 180;
+
 function visibleSegments(range: { readonly from: number; readonly to: number }, folds: readonly FoldRange[]): Array<{ from: number; to: number }> {
   const result: Array<{ from: number; to: number }> = [];
   let from = range.from;
@@ -206,6 +208,8 @@ export class LivePreviewController {
   readonly #allowUnspacedFenceLanguage: boolean;
   #layoutEpoch = 0;
   #userScrollEpoch = 0;
+  #lastManualScrollAt = -Infinity;
+  #lastViewportScrollAt = -Infinity;
   #endFollowGeneration = 0;
   readonly #pretext: LivePreviewPreTextEstimator;
   readonly #editPolicy = new LivePreviewEditPolicy();
@@ -452,10 +456,15 @@ export class LivePreviewController {
     this.#searchScrollTarget = undefined;
     this.#finishSearchReveal?.();
     this.#userScrollEpoch += 1;
+    this.#lastManualScrollAt = now();
     if (this.#view !== undefined) markLivePreviewUserScroll(this.#view);
   };
   readonly #onScrollPointerDown = (event: Event): void => {
     if (event.target === this.#view?.scrollDOM) this.#onUserScrollIntent();
+  };
+  readonly #onViewportScroll = (): void => {
+    this.#lastViewportScrollAt = now();
+    this.#onSearchGeometryChanged();
   };
   readonly #onSearchGeometryChanged = (): void => {
     const view = this.#view;
@@ -464,6 +473,32 @@ export class LivePreviewController {
       this.#revealMeasuredSearchTarget(view, target);
     }
   };
+  async #commitAsyncBlock(
+    view: EditorView,
+    end: number,
+    host: HTMLElement,
+    signal: AbortSignal,
+    commit: () => void,
+  ): Promise<void> {
+    const reserved = host.dataset["jotPluginState"] === "ready" ||
+      host.style.getPropertyValue("--jot-live-preview-deferred-height") !== "";
+    if (!reserved) {
+      // A cold renderer can grow by hundreds of pixels. Let a burst of wheel
+      // input settle before measuring with the browser's current scrollTop.
+      // Composited scrolling can deliver position changes without a matching
+      // wheel event on the scroller. Account for both input and actual motion.
+      const remaining = () => MANUAL_SCROLL_QUIET_MS - (now() - Math.max(this.#lastManualScrollAt, this.#lastViewportScrollAt));
+      let delay = remaining();
+      while (delay > 0 && !signal.aborted) {
+        await new Promise<void>(resolve => setTimeout(resolve, delay));
+        delay = remaining();
+      }
+    }
+    if (!signal.aborted && view === this.#view) {
+      preserveVisibleCaret(view, end, commit);
+    }
+  }
+
   constructor(options: LivePreviewControllerOptions) {
     this.#allowUnspacedFenceLanguage = allowsUnspacedFenceLanguage(options.session.adapter.syntaxProfile);
     this.#options = options;
@@ -880,7 +915,7 @@ export class LivePreviewController {
     view.contentDOM.addEventListener("click", this.#onContentClick);
     view.scrollDOM.addEventListener("wheel", this.#onUserScrollIntent, { passive: true });
     view.scrollDOM.addEventListener("pointerdown", this.#onScrollPointerDown, true);
-    view.scrollDOM.addEventListener("scroll", this.#onSearchGeometryChanged, { passive: true });
+    view.scrollDOM.addEventListener("scroll", this.#onViewportScroll, { passive: true });
     view.scrollDOM.addEventListener("touchstart", this.#onUserScrollIntent, { passive: true });
     view.dom.ownerDocument.addEventListener("pointerup", this.#onPointerEnd, true);
     view.dom.ownerDocument.addEventListener("pointercancel", this.#onPointerEnd, true);
@@ -898,7 +933,8 @@ export class LivePreviewController {
     this.#renderRuntime = new RenderRuntime({
       root: view.dom,
       scrollElement: view.scrollDOM,
-      commitAsyncBlock: (end, commit) => preserveVisibleCaret(view, end, commit),
+      commitAsyncBlock: (end, host, signal, commit) => this.#commitAsyncBlock(view, end, host, signal, commit),
+      anchorTableScrollWithinRows: true,
       session: this.#options.session,
       ...(this.#options.pluginRegistry === undefined ? {} : { pluginRegistry: this.#options.pluginRegistry }),
       overscanPixels: 640,
@@ -1302,7 +1338,7 @@ export class LivePreviewController {
     view?.contentDOM.removeEventListener("click", this.#onContentClick);
     view?.scrollDOM.removeEventListener("wheel", this.#onUserScrollIntent);
     view?.scrollDOM.removeEventListener("pointerdown", this.#onScrollPointerDown, true);
-    view?.scrollDOM.removeEventListener("scroll", this.#onSearchGeometryChanged);
+    view?.scrollDOM.removeEventListener("scroll", this.#onViewportScroll);
     view?.scrollDOM.removeEventListener("touchstart", this.#onUserScrollIntent);
     view?.dom.ownerDocument.removeEventListener("pointerup", this.#onPointerEnd, true);
     view?.dom.ownerDocument.removeEventListener("pointercancel", this.#onPointerEnd, true);
@@ -1332,7 +1368,10 @@ export class LivePreviewController {
   #pendingTableRowInput: { readonly doc: Text; readonly head: number; readonly previousFrom: number } | undefined;
 
   #onViewUpdate(update: ViewUpdate): void {
-    if (update.docChanged || update.selectionSet) releaseSourceLine(update.view);
+    if (update.docChanged || update.selectionSet) {
+      this.#lastManualScrollAt = -Infinity;
+      releaseSourceLine(update.view);
+    }
     if (update.state.readOnly) this.#tableIme?.cancel();
     this.#searchHighlights?.schedule();
     const composition = this.#emptyComposition;
@@ -1786,9 +1825,14 @@ export class LivePreviewController {
     }
     this.#applyingPlan = true;
     try {
-      preserveLivePreviewViewport(view, () => {
-        this.#handle.apply(view, plan, runtime);
-      });
+      const apply = () => this.#handle.apply(view, plan, runtime);
+      if (now() - this.#lastManualScrollAt > MANUAL_SCROLL_QUIET_MS) {
+        preserveLivePreviewViewport(view, apply);
+      } else {
+        // CodeMirror already measures and anchors the current wheel position.
+        // Do not replay a projection anchor on top of that user movement.
+        apply();
+      }
     } finally {
       this.#applyingPlan = false;
     }

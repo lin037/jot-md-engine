@@ -199,15 +199,24 @@ export class TableGrid implements TablePreviewComponent {
     this.#header.addEventListener("pointerdown", this.#onResizePointerDown);
     host.addEventListener("mousedown", this.#onCellPointerDown);
     const store = runtime.options.session.adapter.projection;
+    const defaultHeight = runtime.options.estimatedRowHeight ?? 32;
+    const blockEstimate = cssPixels(host.style.getPropertyValue("--jot-live-preview-deferred-height"));
+    const chrome = blockEstimate > 0 ? this.#header.getBoundingClientRect().height +
+      (this.#toolbar?.getBoundingClientRect().height ?? 0) : 0;
+    const estimatedRowHeight = Math.max(defaultHeight,
+      Math.round((blockEstimate - Math.max(defaultHeight, chrome)) / Math.max(1, node.childCount - 1)));
     this.#rows = new DomVirtualList({
       host: this.#body,
       scrollElement: runtime.options.scrollElement ?? runtime.options.root,
-      estimatedItemHeight: runtime.options.estimatedRowHeight ?? 32,
+      estimatedItemHeight: estimatedRowHeight,
       axis: runtime.axis(
         `table-rows:${node.id}`,
-        runtime.options.estimatedRowHeight ?? 32,
+        estimatedRowHeight,
+        runtime.options.anchorTableScrollWithinRows,
       ),
       overscanPixels: runtime.options.overscanPixels,
+      anchorScrollWithinItems: runtime.options.anchorTableScrollWithinRows,
+      canMeasure: element => element.dataset["jotTablePendingCells"] === undefined,
       getItem: (index) => store.nodeAt(node.id, "syntax-children", index + 1),
       itemKey: (item) => runtime.key(item),
       loadRange: async (from, toExclusive) => {
@@ -535,8 +544,10 @@ export class TableGrid implements TablePreviewComponent {
     const cells = this.#visibleCells(row, window.from, window.toExclusive);
     this.#queueRowCells(row);
     this.#applyColumnPadding(element, window);
+    let pendingCells = false;
     for (let index = window.from; index < window.toExclusive; index += 1) {
       const cellNode = cells.get(index);
+      pendingCells ||= cellNode === undefined && index < row.childCount;
       const cell = cellNode === undefined
         ? this.#emptyCell(row.id, index, header)
         : this.#runtime.mount(cellNode);
@@ -549,6 +560,7 @@ export class TableGrid implements TablePreviewComponent {
       if (header) this.#ensureResizeHandle(cell, index);
       element.append(cell);
     }
+    if (!header) this.#reservePendingRow(element, index, pendingCells);
     this.#scheduleColumnMeasurement();
     return element;
   }
@@ -581,11 +593,13 @@ export class TableGrid implements TablePreviewComponent {
         .filter(([column]) => Number.isSafeInteger(column)),
     );
     const retained = new Set<HTMLElement>();
+    let pendingCells = false;
     let cellDOMChanged = false;
     let reference = element.firstChild;
     for (let index = window.from; index < window.toExclusive; index += 1) {
       const cellNode = visible.get(index);
       const cellUnknown = cellNode === undefined && index < row.childCount;
+      pendingCells ||= cellUnknown;
       const key = cellNode === undefined
         ? `table-empty:${row.id}:${index}`
         : this.#runtime.key(cellNode);
@@ -635,6 +649,7 @@ export class TableGrid implements TablePreviewComponent {
       cell.remove();
       cellDOMChanged = true;
     }
+    if (!header) this.#reservePendingRow(element, index, pendingCells);
     if (
       this.#layout.autoWidth === "live" &&
       (contentChanged || cellDOMChanged) &&
@@ -780,6 +795,19 @@ export class TableGrid implements TablePreviewComponent {
       anchor.dataset["jotSourceTo"] = String(to + delta);
     }
     return true;
+  }
+
+  #reservePendingRow(element: HTMLElement, index: number, pending: boolean): void {
+    if (this.#runtime.options.anchorTableScrollWithinRows !== true) return;
+    if (pending) {
+      // The row node may arrive before its cells. Keep the estimated extent
+      // until an actual wrapped row is available to the height observer.
+      element.dataset["jotTablePendingCells"] = "";
+      element.style.minHeight = `${this.#rows.axis.sizeAt(index)}px`;
+    } else if (element.dataset["jotTablePendingCells"] !== undefined) {
+      delete element.dataset["jotTablePendingCells"];
+      element.style.removeProperty("min-height");
+    }
   }
 
   #emptyCell(rowId: string, index: number, header: boolean): HTMLElement {

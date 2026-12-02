@@ -15,6 +15,7 @@ export interface TablePreviewHost {
     readonly scrollElement?: HTMLElement;
     readonly session: EditorDocumentSession;
     readonly overscanPixels?: number;
+    readonly anchorTableScrollWithinRows?: boolean;
     readonly estimatedRowHeight?: number;
     readonly estimatedColumnWidth?: number;
     readonly minTableColumnWidth?: number;
@@ -37,7 +38,7 @@ export interface TablePreviewHost {
     readonly onError?: (error: unknown) => void;
   };
   key(node: RenderNode): string;
-  axis(key: string, estimatedSize: number): VirtualAxis;
+  axis(key: string, estimatedSize: number, reuseEstimate?: boolean): VirtualAxis;
   tableLayout(node: RenderNode, columnCount: number): TableLayoutController;
   mount(node: RenderNode): HTMLElement;
   update(element: HTMLElement, node: RenderNode): void;

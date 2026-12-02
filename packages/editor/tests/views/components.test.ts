@@ -55,27 +55,31 @@ function table_pretext_uses_the_same_rust_evidence_and_bounded_samples(): void {
     numbers("layoutDemandWeights", [1, 24]),
     numbers("layoutMaxDisplayColumns", [2, 18]),
   ], 2);
-  const estimate = estimateTablePreText(table, {
+  const narrowContext = {
     sourceStats: { preview: source },
     sampleRows: 8,
     availableWidth: 280,
     averageCharacterWidth: 8,
     tabSize: 4,
-    tableLayout: { mode: "content", fillRatio: 0.8, minColumnWidth: 56 },
-    semanticText: (item) => source.slice(Number(item.sourceRange.from), Number(item.sourceRange.to)),
+    tableLayout: { mode: "content" as const, fillRatio: 0.8, minColumnWidth: 56 },
+    semanticText: (item: RenderNode) => source.slice(Number(item.sourceRange.from), Number(item.sourceRange.to)),
     metrics: {
       paragraphLineHeight: 27,
       tableHeaderHeight: 42,
       tableRowHeight: 38,
       tableFrame: 2,
     },
-  });
+  };
+  const estimate = estimateTablePreText(table, narrowContext);
   equal(estimate.strategy, "table-grid-sampled");
   equal(estimate.columns, 2);
   equal(estimate.rows, 2);
   equal(estimate.sampledRows, 2);
   equal(estimate.height >= 82, true);
   equal(estimate.visualLines >= 1, true);
+  const offscreen = estimateTablePreText(node("table", 0, source.length, { type: "source" }, [], 2), narrowContext);
+  equal(offscreen.columns, estimate.columns);
+  equal(offscreen.rows, estimate.rows);
 }
 
 function table_interaction_ranges_come_from_the_registered_adapter(): void {

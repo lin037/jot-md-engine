@@ -66,8 +66,11 @@ export function estimateTablePreText(
 ): TablePreTextEstimate {
   if (node.kind !== "table") throw new Error("table PreText adapter received a non-table node");
   const rows = Math.max(1, node.childCount);
-  const columns = Math.max(1, stringsAttribute(node, "alignments").length);
   const samples = tableRowSamples(node, context.sourceStats, context);
+  // An offscreen table from the sparse root index has no alignment attributes.
+  // Its sampled cells still determine the widths that cause line wrapping.
+  const columns = stringsAttribute(node, "alignments").length ||
+    Math.max(1, ...samples.map(row => row.length));
   const visualLines = estimateTableRowLines(
     samples,
     columns,

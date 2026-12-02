@@ -21,8 +21,15 @@ export interface RenderRuntimeOptions {
   readonly scrollElement?: HTMLElement;
   readonly session: EditorDocumentSession;
   readonly pluginRegistry?: EditorPluginRegistry;
-  /** Let an editing host anchor a visible caret while an async block settles. */
-  readonly commitAsyncBlock?: (sourceEnd: number, commit: () => void) => void;
+  /** Let an editing host coordinate async replacements with its viewport. */
+  readonly commitAsyncBlock?: (
+    sourceEnd: number,
+    host: HTMLElement,
+    signal: AbortSignal,
+    commit: () => void,
+  ) => void | Promise<void>;
+  /** Leave scroll anchoring outside table rows to the editing host. */
+  readonly anchorTableScrollWithinRows?: boolean;
   readonly overscanPixels?: number;
   readonly estimatedLineHeight?: number;
   readonly estimatedRowHeight?: number;

@@ -140,6 +140,7 @@ function quote_row_cache_evicts_old_windows_without_losing_recent_rows(): void {
 
 function delayed_anchor_restores_only_in_the_current_viewport(): void {
   let top = 100;
+  let end = 20;
   let offset = 100;
   let viewport = { from: 0, to: 30 };
   const frames: Array<FrameRequestCallback> = [];
@@ -148,8 +149,8 @@ function delayed_anchor_restores_only_in_the_current_viewport(): void {
     dom: { ownerDocument: { defaultView: { requestAnimationFrame: (frame: FrameRequestCallback) => frames.push(frame) } } },
     documentPadding: { top: 0 },
     get viewport() { return viewport; },
-    lineBlockAtHeight: () => ({ from: 10, top }),
-    lineBlockAt: () => ({ top: offset }),
+    lineBlockAtHeight: () => ({ from: 10, to: end, top }),
+    lineBlockAt: () => ({ from: 10, to: end, top: offset }),
   } as unknown as EditorView;
 
   preserveLivePreviewViewport(view, () => { offset = 120; });
@@ -173,6 +174,11 @@ function delayed_anchor_restores_only_in_the_current_viewport(): void {
   offset = 160;
   frames.shift()!(0);
   assert(view.scrollDOM.scrollTop === 150, "an explicit later scroll invalidates the delayed correction");
+
+  top = 150;
+  preserveLivePreviewViewport(view, () => { end = 80; offset = 250; });
+  frames.shift()!(0);
+  assert(view.scrollDOM.scrollTop === 150, "a replacement with different source boundaries does not inherit the old anchor");
 }
 
 function pending_selection_scroll_wins_during_anchor_capture(): void {
@@ -188,9 +194,9 @@ function pending_selection_scroll_wins_during_anchor_capture(): void {
       // CodeMirror can flush a pending scrollIntoView while answering this read.
       if (firstRead) { firstRead = false; scrollDOM.scrollTop = 300; }
       const top = Math.floor(height / 100) * 100;
-      return { from: top / 10, top };
+      return { from: top / 10, to: top / 10 + 5, top };
     },
-    lineBlockAt: (offset: number) => ({ top: offset * 10 }),
+    lineBlockAt: (offset: number) => ({ from: offset, to: offset + 5, top: offset * 10 }),
   } as unknown as EditorView;
   preserveLivePreviewViewport(view, () => {});
   assert(scrollDOM.scrollTop === 300, "a pending CodeMirror seek must not be restored to the old scrollTop");
