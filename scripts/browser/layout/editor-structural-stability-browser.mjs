@@ -196,6 +196,72 @@ try {
     if (Math.max(...tops) - Math.min(...tops) > 2) jumps.push({kind, tops});
   }
   assert.deepEqual(jumps, [], 'writing below confirmed formulas, tables, quotes, lists and images keeps the scroll position');
+  const centerOffset = () => c.evaluate(`(() => {
+    const bounds = view.scrollDOM.getBoundingClientRect();
+    const caret = view.coordsAtPos(view.state.selection.main.head);
+    return caret && (caret.top + caret.bottom - bounds.top - bounds.bottom) / 2;
+  })()`);
+  const checkCentered = label => wait(`(() => {
+    const bounds = view.scrollDOM.getBoundingClientRect();
+    const caret = view.coordsAtPos(view.state.selection.main.head);
+    return !!caret && Math.abs(caret.top + caret.bottom - bounds.top - bounds.bottom) <= 8;
+  })()`,5000).catch(async (error) => {
+    throw new Error(label + ': caret offset ' + await centerOffset(), {cause:error});
+  });
+  await c.evaluate('editor.input.setTypewriterMode(true)');
+  await load('',0);
+  await c.command('Input.insertText',{text:'first'});
+  await wait("editor.confirmedValue==='first'");
+  await checkCentered('first line');
+  await key('Enter');
+  await checkCentered('empty final line');
+  await c.command('Input.insertText',{text:'last'});
+  await wait("editor.confirmedValue==='first\\nlast'");
+  await checkCentered('last line');
+  await c.evaluate("document.querySelector('#structural-test').style.height='500px'");
+  await c.command('Input.insertText',{text:'!'});
+  await checkCentered('resized live preview');
+  await c.evaluate("editor.setMode('source')");
+  await c.command('Input.insertText',{text:' source'});
+  await checkCentered('source mode');
+  await c.evaluate("editor.setMode('split')");
+  await c.command('Input.insertText',{text:' split'});
+  await checkCentered('split mode');
+  await load(lead+'tail',lead.length+4);
+  await c.command('Input.insertText',{text:' long'});
+  await checkCentered('document end');
+  await c.command('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
+  await c.command('Input.insertText',{text:'中'});
+  await wait(`editor.confirmedValue===${JSON.stringify(lead+'tail long中')}`);
+  await checkCentered('IME commit');
+  await c.evaluate('editor.settled()');
+  const up=await c.evaluate(`(() => {
+    const pane=view.scrollDOM.getBoundingClientRect();
+    return {type:'mouseWheel',x:pane.left+10,y:(pane.top+pane.bottom)/2,
+      deltaY:-view.scrollDOM.scrollHeight,deltaX:0};
+  })()`);
+  await c.command('Input.dispatchMouseEvent',up);
+  await wait('view.scrollDOM.scrollTop<=1');
+  await c.evaluate('editor.settled()');await frame();
+  assert(await c.evaluate('view.scrollDOM.scrollTop<=1'),'typing mode leaves manual scroll alone');
+  const typingTable = lead + '| A | B |\n| --- | --- |\n| one | two |';
+  await load(typingTable,typingTable.indexOf('two')+3);
+  await wait("!!view.contentDOM.querySelector('.jot-live-preview-table-cell--active')");
+  await c.command('Input.insertText',{text:'!'});
+  await wait(`editor.confirmedValue===${JSON.stringify(typingTable.replace('two','two!'))}`);
+  await wait(`(() => {
+    const cell = view.contentDOM.querySelector('.jot-live-preview-table-cell--active');
+    if (!cell) return false;
+    const style = getComputedStyle(cell), pane = view.scrollDOM.getBoundingClientRect();
+    const top = cell.getBoundingClientRect().top +
+      parseFloat(style.getPropertyValue('--jot-live-table-caret-block-start'));
+    const height = parseFloat(style.getPropertyValue('--jot-live-table-caret-height'));
+    return Math.abs(2 * top + height - pane.top - pane.bottom) <= 8;
+  })()`,5000);
+  await c.evaluate('editor.input.setTypewriterMode(false)');
+  await frame();
+  assert.equal(await c.evaluate('view.contentDOM.style.paddingBlock'),'','disabling removes the extra scroll range');
+
   await c.evaluate(`document.querySelector('#structural-test').style.height=${JSON.stringify(paneHeight)}`);
 
   await load("\\[x+1\\]\n\ntail", 3);

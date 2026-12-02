@@ -1,4 +1,5 @@
 import { sourceSnapshot } from "../shared/source-snapshot.js";
+import { typewriterModeEnabled } from "../shared/typewriter.js";
 import { selectionMatchesSearchQuery } from "../shared/search-engine.js";
 import type { ProjectionSlice, RenderNode, Revision, Utf16Offset } from "@jot-md/editor-protocol";
 import { countColumn, EditorSelection, Text, Transaction, type ChangeSpec, type EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
@@ -537,13 +538,14 @@ export class LivePreviewController {
         this.#schedule(false);
       },
     });
-    this.extension = [this.#handle.extension, EditorView.scrollHandler.of((view, range) => {
+    this.extension = [this.#handle.extension, EditorView.scrollHandler.of((view, range, options) => {
       if (!this.#enabled || !this.#opened) return false;
       const cell = this.#selectionTableCell(view, true);
       if (cell === undefined || range.from < cell.from || range.to > cell.to) return false;
       // CodeMirror only sees the bounds of the whole replacement. Use the
       // visual cell for both carets and ranges restored by keyboard or history.
-      this.#scheduleTableReveal(view);
+      const center = options.y === "center" && view.state.facet(typewriterModeEnabled);
+      this.#scheduleTableReveal(view, { center });
       return true;
     })];
     this.#unsubscribe = options.session.subscribe((effect) => {
@@ -3268,7 +3270,7 @@ export class LivePreviewController {
     this.#renderRuntime?.refreshSelection();
     const cell = this.#tableCellElement(view, active, preferred);
     if (cell === undefined) {
-      this.#scheduleTableReveal(view, true);
+      this.#scheduleTableReveal(view, { focus: true });
       return;
     }
     this.#mappedTableCellElement = cell;
@@ -3307,7 +3309,10 @@ export class LivePreviewController {
     )].find(matches);
   }
 
-  #scheduleTableReveal(view: EditorView, focus = false, attempt = 0): void {
+  #scheduleTableReveal(
+    view: EditorView,
+    { focus = false, attempt = 0, center = false }: { focus?: boolean; attempt?: number; center?: boolean } = {},
+  ): void {
     this.#cancelTableReveal();
     const expected = this.#selectionTableCell(view, true);
     if (expected === undefined) return;
@@ -3328,16 +3333,16 @@ export class LivePreviewController {
       }
       const cell = this.#tableCellElement(view, active);
       if (cell === undefined) {
-        if (attempt < 3) this.#scheduleTableReveal(view, focus, attempt + 1);
+        if (attempt < 3) this.#scheduleTableReveal(view, { focus, attempt: attempt + 1, center });
         return;
       }
       this.#mappedTableCellElement = cell;
-      revealLivePreviewTableCaret(view, cell);
+      revealLivePreviewTableCaret(view, cell, 8, center);
       if (focus && this.#tableIme?.active !== true) this.#tableIme?.focus(cell);
       else this.#tableIme?.retarget(cell);
       // One second frame observes sticky-header and virtual-row corrections
       // without allowing an old request to override a newer selection.
-      if (attempt === 0) this.#scheduleTableReveal(view, false, 1);
+      if (attempt === 0) this.#scheduleTableReveal(view, { attempt: 1, center });
     };
     const requestFrame = view.dom.ownerDocument.defaultView?.requestAnimationFrame;
     if (requestFrame === undefined) {

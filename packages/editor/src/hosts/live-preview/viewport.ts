@@ -222,6 +222,7 @@ export function revealLivePreviewTableCaret(
   view: EditorView,
   cell: HTMLElement,
   margin = 8,
+  center = false,
 ): boolean {
   if (!cell.isConnected || !view.dom.contains(cell)) return false;
   const scroll = view.scrollDOM;
@@ -246,12 +247,9 @@ export function revealLivePreviewTableCaret(
       visibleTop = Math.min(visibleBottom, headerRect.bottom + Math.max(0, margin));
     }
   }
-  const verticalDelta = nearestRevealDelta(
-    caretTop,
-    caretBottom,
-    visibleTop,
-    visibleBottom,
-  );
+  const verticalDelta = center
+    ? (caretTop + caretBottom - visibleTop - visibleBottom) / (2 * view.scaleY)
+    : nearestRevealDelta(caretTop, caretBottom, visibleTop, visibleBottom);
   if (verticalDelta !== 0) {
     const maximum = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
     scroll.scrollTop = clamp(scroll.scrollTop + verticalDelta, 0, maximum);
