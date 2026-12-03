@@ -7,7 +7,7 @@ export const typewriterModeEnabled = Facet.define<boolean, boolean>({
 
 const space = "--jot-typewriter-space";
 
-/** Give the first and last text rows enough scroll range to reach the center. */
+/** Leave room below the last text row so it can scroll to the center. */
 const typewriterSpace = ViewPlugin.fromClass(class {
   readonly #dom: HTMLElement;
   readonly #scroll: HTMLElement;
@@ -74,7 +74,11 @@ export const typewriterMode = [
   typewriterModeEnabled.of(true),
   typewriterSpace,
   EditorView.contentAttributes.of((view) => view.state.readOnly
-    ? null : { style: `padding-block:var(${space}, 0px)` }),
+    ? null : { "data-jot-typewriter": "" }),
+  EditorView.theme({
+    // Keep the host's top inset so writing starts at the usual position.
+    ".cm-content[data-jot-typewriter]": { paddingBlockEnd: `var(${space}, 0px) !important` },
+  }),
   EditorView.scrollHandler.of((view, selection, { y }) => {
     if (y !== "center" || !selection.empty || view.state.doc.lineAt(selection.head).length !== 0) return false;
     // The native scroll target can resolve the end of a newly created blank

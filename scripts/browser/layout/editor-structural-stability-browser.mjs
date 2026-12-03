@@ -264,15 +264,35 @@ try {
   })()`,5000).catch(async (error) => {
     throw new Error(label + ': caret offset ' + await centerOffset(), {cause:error});
   });
-  await c.evaluate('editor.input.setTypewriterMode(true)');
   await load('',0);
+  const contentPadding=()=>c.evaluate(`(() => {
+    const style = getComputedStyle(view.contentDOM);
+    return { start: style.paddingBlockStart, end: style.paddingBlockEnd };
+  })()`);
+  const normalPadding=await contentPadding();
+  const firstLineOffset=await centerOffset();
+  await c.evaluate('editor.input.setTypewriterMode(true)');
+  await frame();
+  const typingPadding=await contentPadding();
+  assert.equal(typingPadding.start,normalPadding.start,'enabling typewriter mode preserves the leading inset');
+  assert(parseFloat(typingPadding.end)>parseFloat(normalPadding.end),'typewriter mode extends the trailing scroll range');
   await c.command('Input.insertText',{text:'first'});
   await wait("editor.confirmedValue==='first'");
-  await checkCentered('first line');
+  close(await centerOffset(),firstLineOffset,'the first line stays at its normal reading position');
+  assert(await c.evaluate('view.scrollDOM.scrollTop<=1'),'typing near the start keeps the viewport at the top');
+  await load(lead+'tail',lead.length+4);
+  await c.command('Input.insertText',{text:' long'});
+  await checkCentered('document end');
+  const sameLine=await capture(async()=>{
+    for (const text of [' ', 'a', 'b']) await c.command('Input.insertText',{text});
+  });
+  close(sameLine.pending.scroll,sameLine.before.scroll,'typing on the centered line keeps the same scroll position');
+  close(sameLine.after.scroll,sameLine.pending.scroll,'worker confirmation keeps the centered viewport stable');
+  compareCaret(sameLine.pending,sameLine.after);
   await key('Enter');
   await checkCentered('empty final line');
   await c.command('Input.insertText',{text:'last'});
-  await wait("editor.confirmedValue==='first\\nlast'");
+  await wait(`editor.confirmedValue===${JSON.stringify(lead+'tail long ab\nlast')}`);
   await checkCentered('last line');
   await c.evaluate("document.querySelector('#structural-test').style.height='500px'");
   await c.command('Input.insertText',{text:'!'});
@@ -316,7 +336,7 @@ try {
   })()`,5000);
   await c.evaluate('editor.input.setTypewriterMode(false)');
   await frame();
-  assert.equal(await c.evaluate('view.contentDOM.style.paddingBlock'),'','disabling removes the extra scroll range');
+  assert.deepEqual(await contentPadding(),normalPadding,'disabling restores the original content padding');
 
   await c.evaluate(`document.querySelector('#structural-test').style.height=${JSON.stringify(paneHeight)}`);
 

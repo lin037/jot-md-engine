@@ -71,7 +71,8 @@ body { margin: 0; }
   color: var(--muted); font-size: 10px; padding: 2px 5px; margin-inline-start: 4px;
   background: var(--code); border: 1px solid var(--rule); border-radius: 4px;
 }
-.toolbar button, .toolbar select, .inspector button:not(.jot-outline__row), .inspector select, .inspector input:not([type="checkbox"]), .inspector textarea,
+.toolbar button, .toolbar select, .inspector button:not(.jot-outline__row):not(:where(.performance-metrics button)),
+.inspector select, .inspector input:not([type="checkbox"]), .inspector textarea,
 .shortcut-dialog button, .shortcut-dialog input, .shortcut-dialog select {
   min-height: 34px; padding: 5px 9px; border: 1px solid var(--rule); border-radius: 6px;
   color: var(--ink); background: var(--paper); font: inherit;
@@ -115,26 +116,29 @@ body > .jot-direct-scrollbar .jot-direct-scrollbar__thumb, #outline-panel .jot-d
 .panel-note { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 7px 0; }
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
 .field-grid label, .css-controls label { display: grid; gap: 5px; }
-.field-grid input, .field-grid select, .css-controls select, .css-controls textarea { width: 100%; min-width: 0; }
+.field-grid input:not([type="checkbox"]), .field-grid select, .css-controls select, .css-controls textarea { width: 100%; min-width: 0; }
+.field-grid .typewriter-option { display: flex; align-items: center; gap: 7px; grid-column: 1 / -1; }
+.typewriter-option input { margin: 0; }
 .plugin-options { border: 0; border-bottom: 1px solid var(--rule); display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 14px 0; padding: 6px 0 11px; }
-.plugin-options input { accent-color: var(--accent); }
+.plugin-options input, .typewriter-option input { accent-color: var(--accent); }
 .css-controls code, .css-controls textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
 .css-controls code { display: block; margin-top: 7px; color: var(--accent); overflow-wrap: anywhere; }
 .css-controls textarea { margin: 6px 0; resize: vertical; background: var(--code); line-height: 1.55; }
 .inline-actions { flex-wrap: wrap; }
-.metric-cards { margin: 12px 0 18px; font-variant-numeric: tabular-nums; }
-.metric-cards > div { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule); }
-.metric-cards dt { min-width: 0; }
-.metric-cards dt button { border: 0; border-radius: 2px; padding: 5px 0; background: none; color: var(--muted); text-align: start; cursor: help; text-decoration: underline dotted var(--rule-strong); text-underline-offset: 4px; }
-.metric-cards dt button:hover { background: none; color: var(--ink); }
-.metric-cards dd { margin: 0; font-size: 14px; font-weight: 600; flex: none; text-align: end; white-space: nowrap; }
-.metric-cards [role="tooltip"] {
+.performance-metrics { display: grid; gap: 10px; margin: 16px 0 18px; font-variant-numeric: tabular-nums; }
+.performance-metrics > div { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; }
+.performance-metrics dt button { border: 0; padding: 0; background: none; color: var(--muted); font: inherit; text-align: start; cursor: help; }
+.performance-metrics dt button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: none; color: var(--ink); text-decoration: underline dotted; text-underline-offset: 4px;
+}
+.performance-metrics dd { margin: 0; font-size: 14px; font-weight: 600; text-align: end; white-space: nowrap; }
+.performance-metrics [role="tooltip"] {
   display: none; position: absolute; z-index: 1; inset: 100% 0 auto;
   padding: 8px 10px; border: 1px solid var(--rule-strong); border-radius: 5px;
   background: var(--paper); color: var(--ink); font-size: 12px; line-height: 1.6;
   box-shadow: 0 3px 10px #16231a1a;
 }
-.metric-cards button[aria-expanded="true"] + [role="tooltip"] { display: block; }
+.performance-metrics button[aria-expanded="true"] + [role="tooltip"] { display: block; }
 .runtime-log { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .runtime-log li { border-bottom: 1px solid var(--rule); padding: 7px 0; font-size: 11px; color: var(--muted); }
 

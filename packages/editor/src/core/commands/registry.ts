@@ -112,7 +112,13 @@ export class EditorCommandRegistry {
       defaults.set(id, { ...binding, key: shortcutKey(key.trim(), platform) });
     }
     const baseline = this.#resolveShortcuts(defaults.values(), defaults, {});
-    const next = this.#resolveShortcuts(baseline, defaults, overrides, platform);
+    // Saved shortcuts keep priority if a new default claims an existing custom key.
+    // Resolve the overrides on their own first to still reject conflicts between them.
+    const restored = this.#resolveShortcuts([], defaults, overrides, platform);
+    const assigned = new Set(restored.flatMap(({ key }) => normalizedKeys(key)));
+    const available = baseline.filter(({ id, key }) =>
+      Object.hasOwn(overrides, id) || !normalizedKeys(key).some(chord => assigned.has(chord)));
+    const next = this.#resolveShortcuts(available, defaults, overrides, platform);
     for (const [id, binding] of defaults) this.#defaults.set(id, binding);
     this.#shortcuts.splice(0, this.#shortcuts.length, ...next);
     this.#shortcutPlatform = platform;

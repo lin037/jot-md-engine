@@ -79,6 +79,7 @@
               </select></label>
               <label><span data-i18n="styleFontSize">字号</span> <input id="font-size" type="number" min="14" max="26" value="17" /></label>
               <button id="theme" type="button" aria-pressed="false" data-i18n="styleThemeDark">深色主题</button>
+              <label class="typewriter-option"><input id="typewriter" type="checkbox" disabled /> <span data-i18n="styleTypewriter">打字机模式</span></label>
             </div>
             <fieldset class="plugin-options"><legend data-i18n="stylePlugins">内置插件</legend>
               <label><input id="mermaid" type="checkbox" checked disabled /> <span data-i18n="stylePluginMermaid">Mermaid 图表</span></label>
@@ -100,7 +101,7 @@
           </section>
           <section id="performance-panel" class="panel-body" hidden>
             <button id="load-large" type="button" class="action" data-i18n="perfLoadLarge">加载 1 MiB 压力测试文档</button>
-            <dl id="metric-cards" class="metric-cards">
+            <dl class="performance-metrics">
               <div>
                 <dt><button type="button" aria-describedby="hint-confirm" aria-expanded="false" data-i18n="perfConfirmLabel">输入同步耗时</button>
                   <span role="tooltip" id="hint-confirm" data-i18n="perfConfirmHint">每次输入后，Wasm 引擎完成文档同步并可安全保存的耗时（ms）。显示「—」表示加载后尚未编辑。</span></dt>

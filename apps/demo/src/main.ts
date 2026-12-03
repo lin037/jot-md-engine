@@ -31,6 +31,7 @@ const dataset = document.querySelector<HTMLSelectElement>("#sample")!;
 const font = document.querySelector<HTMLSelectElement>("#font")!;
 const theme = document.querySelector<HTMLButtonElement>("#theme")!;
 const codeWrap = document.querySelector<HTMLSelectElement>("#code-wrap")!;
+const typewriter = document.querySelector<HTMLInputElement>("#typewriter")!;
 const mermaid = document.querySelector<HTMLInputElement>("#mermaid")!;
 const headingFold = document.querySelector<HTMLInputElement>("#heading-fold")!;
 const editorToolbar = document.querySelector<HTMLInputElement>("#editor-toolbar")!;
@@ -99,11 +100,14 @@ const editor = new MarkdownEditor({
       ],
     },
   },
-  input: { onInputTransaction: () => {
-    textPending = editor.value !== editor.confirmedValue;
-    refreshExport?.();
-    updateStatus();
-  } },
+  input: {
+    typewriter: typewriter.checked,
+    onInputTransaction: () => {
+      textPending = editor.value !== editor.confirmedValue;
+      refreshExport?.();
+      updateStatus();
+    },
+  },
   surface: { renderMath: createLazyKaTeXRenderer(), table: { mode: "adaptive" } },
   theme: {
     colors: {
@@ -319,6 +323,7 @@ codeWrap.addEventListener("change", () => {
   });
   void fontTask.catch(reportError);
 });
+typewriter.addEventListener("change", () => editor.input.setTypewriterMode(typewriter.checked));
 theme.addEventListener("click", () => {
   const dark = document.documentElement.dataset["theme"] !== "dark";
   document.documentElement.dataset["theme"] = dark ? "dark" : "light";
@@ -380,7 +385,7 @@ window.addEventListener("beforeunload", () => {
 void editor.open().then(() => {
   editorOpened = true;
   mode.disabled = font.disabled = codeWrap.disabled = load.disabled = insert.disabled = mermaid.disabled = headingFold.disabled = false;
-  editorToolbar.disabled = false;
+  editorToolbar.disabled = typewriter.disabled = false;
   outlineButton.disabled = styleButton.disabled = performanceButton.disabled = commandsButton.disabled = false;
   shortcutsButton.disabled = exportButton.disabled = false;
   updateStatus();

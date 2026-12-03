@@ -31,8 +31,10 @@ Open the command palette (`Ctrl+Shift+P`) to search commands by name or ID, or l
 | Inline code / Link | `Ctrl+Shift+C` / `Ctrl+Shift+K` | `` Ctrl+` `` / `Ctrl+K` |
 | Toggle task list | `Ctrl+Shift+9` | `Ctrl+Shift+9` |
 | Toggle task completion | `⌘⌥Enter` | `Ctrl+Alt+Enter` |
-| Set heading level 1–6 | `Ctrl+Shift+1`..`6` | `Ctrl+Alt+1`..`6` |
+| Set heading level 1–6 | `⌘1`–`⌘6` | `Ctrl+Alt+1`–`Ctrl+Alt+6` |
 | Toggle heading fold (plugin) | `Ctrl+Shift+O` | `Ctrl+Alt+F` |
+
+When the browser uses Command+number to switch tabs, use the heading toolbar or choose a different shortcut in the editor's shortcut settings.
 
 ### Opening a Link at the Cursor
 

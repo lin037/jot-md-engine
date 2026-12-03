@@ -31,8 +31,10 @@
 | 行内代码 / 插入链接 | `Ctrl+Shift+C` / `Ctrl+Shift+K` | `` Ctrl+` `` / `Ctrl+K` |
 | 切换任务列表 | `Ctrl+Shift+9` | `Ctrl+Shift+9` |
 | 切换任务完成状态 | `⌘⌥Enter` | `Ctrl+Alt+Enter` |
-| 设置 1 至 6 级标题 | `Ctrl+Shift+1`..`6` | `Ctrl+Alt+1`..`6` |
+| 设置 1 至 6 级标题 | `⌘1`–`⌘6` | `Ctrl+Alt+1`–`Ctrl+Alt+6` |
 | 折叠 / 展开当前标题（需启用插件） | `Ctrl+Shift+O` | `Ctrl+Alt+F` |
+
+如果浏览器将 Command 加数字用于切换标签页，可以通过标题工具栏设置级别，或在编辑器快捷键设置中改用其他键位。
 
 ### 打开光标处的链接
 
