@@ -33,7 +33,13 @@ try {
     };
     // Preserve the microtask checkpoint between normal Worker message events.
     window.releaseWorker=async()=>{while(heldMessages.length){heldMessages.shift()();await Promise.resolve()}holdWorker=false};
-    window.editor=new MarkdownEditor({root,mode:'live-preview',session:{endpoint,documentId:'structural-test',generation:1,source:'',syntaxProfile:{id:'default',version:1,enabledExtensions:[]}},onError:error=>editorErrors.push(String(error))});
+    const diagramPlugin={id:'delayed-diagram',codeBlocks:[{languages:['diagram-test'],render({document}){
+      return new Promise(resolve=>{window.finishDiagram=()=>{
+        const diagram=document.createElement('div');diagram.style.height='572px';diagram.textContent='Test diagram';
+        resolve(diagram);
+      }});
+    }}]};
+    window.editor=new MarkdownEditor({root,mode:'live-preview',plugins:[diagramPlugin],session:{endpoint,documentId:'structural-test',generation:1,source:'',syntaxProfile:{id:'default',version:1,enabledExtensions:[]}},onError:error=>editorErrors.push(String(error))});
     await editor.open();window.view=editor.input.view;
   })()`);
   const frame=()=>c.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
@@ -70,6 +76,270 @@ try {
     close(pending.caret.left,after.caret.left,'caret horizontal position');
     close(pending.caret.top,after.caret.top,'caret vertical position');
   };
+  const imageMarkdown='![photo](data:image/svg+xml;base64,'+
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="42"/>').toString('base64')+')';
+  const imageSource='before\n\nleft '+imageMarkdown+' right\n\nafter';
+  const imageStart=imageSource.indexOf(imageMarkdown), imageEnd=imageStart+imageMarkdown.length;
+  const imageState=()=>c.evaluate(`(() => {
+    const image=view.contentDOM.querySelector('img[alt=photo]');
+    return {head:view.state.selection.main.head, companion:image?.classList.contains('jot-live-preview-widget--source-companion'),
+      text:image?.closest('.cm-line')?.textContent, value:editor.value};
+  })()`);
+  const settleImage=async()=>{await c.evaluate('editor.settled()');await frame()};
+  const previewReady=()=>wait("view.contentDOM.querySelector('img[alt=photo]')?.naturalWidth>0");
+  for (const [side,expected] of [['left',imageStart],['right',imageEnd],['center',imageStart+2]]) {
+    await load(imageSource,0);
+    await previewReady();
+    const point=await c.evaluate(`(() => {
+      const r=view.contentDOM.querySelector('img[alt=photo]').getBoundingClientRect();
+      return { x:${side==='left' ? 'r.left-1' : side==='right' ? 'r.right+1' : '(r.left+r.right)/2'},
+        y:(r.top+r.bottom)/2 };
+    })()`);
+    await c.command('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    for(const type of ['mousePressed','mouseReleased']) {
+      await c.command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+    }
+    await settleImage();
+    const actual=await imageState();
+    assert.equal(actual.head,expected,side+' mouse target maps to its source offset');
+    assert(actual.companion && actual.text.includes(imageMarkdown),side+' mouse target shows editable Markdown and its preview');
+    assert.equal(actual.value,imageSource);
+  }
+  for (const [outside,direction,edge,away] of [
+    [imageStart-1,'ArrowRight',imageStart,'ArrowLeft'],
+    [imageEnd+1,'ArrowLeft',imageEnd,'ArrowRight'],
+  ]) {
+    await load(imageSource,outside);
+    await previewReady();
+    await key(direction);
+    await settleImage();
+    const actual=await imageState();
+    assert.equal(actual.head,edge,direction+' reaches the adjacent image boundary');
+    assert(actual.companion && actual.text.includes(imageMarkdown),direction+' exposes editable Markdown');
+    await key(away);
+    await settleImage();
+    const returned=await imageState();
+    assert.equal(returned.head,outside);
+    assert.equal(returned.companion,false,'the image returns to preview when the caret leaves its boundary');
+  }
+  await load(imageSource,imageStart);
+  await key('ArrowRight');await key('ArrowRight');
+  await c.command('Input.insertText',{text:'new '});
+  await wait(`editor.confirmedValue===${JSON.stringify(imageSource.replace('![photo]','![new photo]'))}`);
+
+  const nextImage=imageMarkdown.replace('[photo]','[next]');
+  await load(imageSource.slice(0,imageEnd)+nextImage+imageSource.slice(imageEnd),imageEnd);
+  const companions=await c.evaluate(`[...view.contentDOM.querySelectorAll('img.jot-live-preview-widget--source-companion')].map(image=>image.alt)`);
+  assert.deepEqual(companions,['photo','next'],'both images keep their preview at a shared source boundary');
+
+  // Match the async lifecycle of Mermaid with a fixed-height diagram so
+  // the assertions are independent of the renderer's chosen SVG layout.
+  const lead=Array.from({length:29},(_,i)=>'Paragraph '+i).join('\n\n')+'\n\n';
+  const diagramSource=lead+'``` diagram-test\n'+Array.from({length:12},(_,i)=>'Diagram row '+i).join('\n')+'\n```';
+  const paneHeight=await c.evaluate("document.querySelector('#structural-test').style.height");
+  await c.evaluate("document.querySelector('#structural-test').style.height='385px'");
+  await load(diagramSource,diagramSource.lastIndexOf('\n'));
+  const scrollToBottom=async()=>{
+    await c.evaluate('view.scrollDOM.scrollTop=view.scrollDOM.scrollHeight');
+    await c.evaluate('editor.settled()');await frame();
+  };
+  await scrollToBottom();
+  const beforeExit=await c.evaluate('view.scrollDOM.scrollTop');
+  await c.evaluate(`(() => {
+    window.diagramExitFrames=[];
+    window.traceDiagramExit=true;
+    const sample=() => {
+      if (!traceDiagramExit) return;
+      diagramExitFrames.push(view.scrollDOM.scrollTop);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  })()`);
+  await key('ArrowDown');
+  await wait(`editor.confirmedValue===${JSON.stringify(diagramSource+'\n')} && !!window.finishDiagram`);
+  await c.evaluate('editor.settled()');await frame();
+  const exitFrames=await c.evaluate('traceDiagramExit=false; diagramExitFrames');
+  await scrollToBottom();
+  const nativeRow=() => c.evaluate(`(() => {
+    const row=[...view.contentDOM.querySelectorAll('.cm-line')].at(-1);
+    const rect=row.getBoundingClientRect();
+    return {top:rect.top,bottom:rect.bottom,scroll:view.scrollDOM.scrollTop};
+  })()`);
+  const beforeRender=await nativeRow();
+  await c.evaluate('finishDiagram()');
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=ready]')");
+  await c.evaluate('editor.settled()');await frame();
+  const afterRender=await nativeRow();
+
+  await scrollToBottom();
+  await c.evaluate("window.originalDiagram=view.contentDOM.querySelector('.jot-plugin-block'); !!originalDiagram");
+  const beforeInput=await nativeRow();
+  const diagramInput=await capture(()=>c.command('Input.insertText',{text:'outside'}));
+  const afterInput=await c.evaluate("view.contentDOM.querySelector('.jot-plugin-block')===originalDiagram");
+  assert.equal(diagramInput.after.value,diagramSource+'\noutside');
+  const failures=[];
+  if (!exitFrames.length || Math.min(...exitFrames)<beforeExit-40) failures.push({beforeExit,exitFrames});
+  if (Math.abs(afterRender.top-beforeRender.top)>1) failures.push({beforeRender,afterRender});
+  if (!afterInput || Math.abs(diagramInput.pending.scroll-beforeInput.scroll)>1) {
+    failures.push({sameDiagram:afterInput,beforeInput,pendingScroll:diagramInput.pending.scroll});
+  }
+  assert.deepEqual(failures,[],'exiting and writing below a diagram keeps the viewport stable');
+  // A previously rendered chart should have the same extent offscreen and
+  // while its asynchronous renderer is being attached again.
+  const scrollingSource=diagramSource+'\n\n'+lead.repeat(4)+'Scroll end';
+  await load(scrollingSource,diagramSource.length+2);
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=loading]')");
+  const followingLine = scrollingSource.indexOf('Paragraph 3',diagramSource.length+2);
+  await c.evaluate(`(() => {
+    view.contentDOM.blur();
+    view.scrollDOM.scrollTop=view.lineBlockAt(${followingLine}).top-75;
+  })()`);
+  await c.evaluate('editor.settled()');await frame();
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=loading]')");
+  const diagramCommit=await c.evaluate(`new Promise(resolve=>{
+    const block=view.contentDOM.querySelector('.jot-plugin-block');
+    const row=[...view.contentDOM.querySelectorAll('.cm-line')]
+      .find(line=>view.posAtDOM(line)===${followingLine});
+    if (!row) throw new Error('Expected a native paragraph below the chart');
+    const top=row.getBoundingClientRect().top;
+    const observer=new MutationObserver(()=>{
+      if (block.dataset.jotPluginState!=='ready') return;
+      observer.disconnect();
+      // Read the committed geometry before the next animation frame can fix it.
+      resolve({top,after:row.getBoundingClientRect().top,pane:view.scrollDOM.getBoundingClientRect().top});
+    });
+    observer.observe(block,{attributes:true,attributeFilter:['data-jot-plugin-state']});
+    finishDiagram();
+  })`);
+  assert(diagramCommit.top>=diagramCommit.pane,'the native paragraph starts in the viewport');
+  close(diagramCommit.after,diagramCommit.top,'first chart render anchors the unfocused viewport before paint');
+  await c.evaluate('editor.settled()');await frame();
+  const diagramHeight=await c.evaluate("view.contentDOM.querySelector('.jot-plugin-block').getBoundingClientRect().height");
+  const diagramAxisHeight=await c.evaluate(`view.lineBlockAt(${lead.length}).height`);
+  await scrollToBottom();
+  await wait("!view.contentDOM.querySelector('.jot-plugin-block')");
+  const offscreenHeight=await c.evaluate(`view.lineBlockAt(${lead.length}).height`);
+  close(offscreenHeight,diagramAxisHeight,'offscreen geometry retains the rendered chart height');
+  const wheel=await c.evaluate(`(() => {
+    const s=view.scrollDOM, pane=s.getBoundingClientRect();
+    const deltaY=view.lineBlockAt(${lead.length}).top+40-s.scrollTop;
+    return {type:'mouseWheel',x:pane.left+10,y:(pane.top+pane.bottom)/2,deltaY,deltaX:0};
+  })()`);
+  await c.command('Input.dispatchMouseEvent',wheel);
+  await wait("!!view.contentDOM.querySelector('.jot-plugin-block[data-jot-plugin-state=loading]')");
+  const remountHeight=await c.evaluate("view.contentDOM.querySelector('.jot-plugin-block').getBoundingClientRect().height");
+  close(remountHeight,diagramHeight,'chart re-entering via an upward wheel keeps its height during loading');
+
+  const adjacentStructures = [
+    ['formula', '$$\nx + 1\n$$', '\n'],
+    ['table', '| A | B |\n| --- | --- |\n| one | two |', '\n'],
+    ['quote', '> one\n> two', '\n\n'],
+    ['list', '- one\n- two', '\n\n'],
+    ['image', '![sample](/pretext-layout.svg)', '\n\n'],
+    ['image next line', '![sample](/pretext-layout.svg)', '\n'],
+  ];
+  const jumps = [];
+  for (const [kind, markup, separator] of adjacentStructures) {
+    const source = lead + markup + separator;
+    await load(source, source.length);
+    if (kind.startsWith('image')) {
+      await wait("!!view.contentDOM.querySelector('img[alt=sample]')?.naturalWidth");
+    }
+    await scrollToBottom();
+    const input = await capture(() => c.command('Input.insertText', {text:'outside'}));
+    assert.equal(input.after.value, source + 'outside');
+    const tops = [input.before.scroll, input.pending.scroll, input.after.scroll];
+    if (Math.max(...tops) - Math.min(...tops) > 2) jumps.push({kind, tops});
+  }
+  assert.deepEqual(jumps, [], 'writing below confirmed formulas, tables, quotes, lists and images keeps the scroll position');
+  const centerOffset = () => c.evaluate(`(() => {
+    const bounds = view.scrollDOM.getBoundingClientRect();
+    const caret = view.coordsAtPos(view.state.selection.main.head);
+    return caret && (caret.top + caret.bottom - bounds.top - bounds.bottom) / 2;
+  })()`);
+  const checkCentered = label => wait(`(() => {
+    const bounds = view.scrollDOM.getBoundingClientRect();
+    const caret = view.coordsAtPos(view.state.selection.main.head);
+    return !!caret && Math.abs(caret.top + caret.bottom - bounds.top - bounds.bottom) <= 8;
+  })()`,5000).catch(async (error) => {
+    throw new Error(label + ': caret offset ' + await centerOffset(), {cause:error});
+  });
+  await load('',0);
+  const contentPadding=()=>c.evaluate(`(() => {
+    const style = getComputedStyle(view.contentDOM);
+    return { start: style.paddingBlockStart, end: style.paddingBlockEnd };
+  })()`);
+  const normalPadding=await contentPadding();
+  const firstLineOffset=await centerOffset();
+  await c.evaluate('editor.input.setTypewriterMode(true)');
+  await frame();
+  const typingPadding=await contentPadding();
+  assert.equal(typingPadding.start,normalPadding.start,'enabling typewriter mode preserves the leading inset');
+  assert(parseFloat(typingPadding.end)>parseFloat(normalPadding.end),'typewriter mode extends the trailing scroll range');
+  await c.command('Input.insertText',{text:'first'});
+  await wait("editor.confirmedValue==='first'");
+  close(await centerOffset(),firstLineOffset,'the first line stays at its normal reading position');
+  assert(await c.evaluate('view.scrollDOM.scrollTop<=1'),'typing near the start keeps the viewport at the top');
+  await load(lead+'tail',lead.length+4);
+  await c.command('Input.insertText',{text:' long'});
+  await checkCentered('document end');
+  const sameLine=await capture(async()=>{
+    for (const text of [' ', 'a', 'b']) await c.command('Input.insertText',{text});
+  });
+  close(sameLine.pending.scroll,sameLine.before.scroll,'typing on the centered line keeps the same scroll position');
+  close(sameLine.after.scroll,sameLine.pending.scroll,'worker confirmation keeps the centered viewport stable');
+  compareCaret(sameLine.pending,sameLine.after);
+  await key('Enter');
+  await checkCentered('empty final line');
+  await c.command('Input.insertText',{text:'last'});
+  await wait(`editor.confirmedValue===${JSON.stringify(lead+'tail long ab\nlast')}`);
+  await checkCentered('last line');
+  await c.evaluate("document.querySelector('#structural-test').style.height='500px'");
+  await c.command('Input.insertText',{text:'!'});
+  await checkCentered('resized live preview');
+  await c.evaluate("editor.setMode('source')");
+  await c.command('Input.insertText',{text:' source'});
+  await checkCentered('source mode');
+  await c.evaluate("editor.setMode('split')");
+  await c.command('Input.insertText',{text:' split'});
+  await checkCentered('split mode');
+  await load(lead+'tail',lead.length+4);
+  await c.command('Input.insertText',{text:' long'});
+  await checkCentered('document end');
+  await c.command('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
+  await c.command('Input.insertText',{text:'中'});
+  await wait(`editor.confirmedValue===${JSON.stringify(lead+'tail long中')}`);
+  await checkCentered('IME commit');
+  await c.evaluate('editor.settled()');
+  const up=await c.evaluate(`(() => {
+    const pane=view.scrollDOM.getBoundingClientRect();
+    return {type:'mouseWheel',x:pane.left+10,y:(pane.top+pane.bottom)/2,
+      deltaY:-view.scrollDOM.scrollHeight,deltaX:0};
+  })()`);
+  await c.command('Input.dispatchMouseEvent',up);
+  await wait('view.scrollDOM.scrollTop<=1');
+  await c.evaluate('editor.settled()');await frame();
+  assert(await c.evaluate('view.scrollDOM.scrollTop<=1'),'typing mode leaves manual scroll alone');
+  const typingTable = lead + '| A | B |\n| --- | --- |\n| one | two |';
+  await load(typingTable,typingTable.indexOf('two')+3);
+  await wait("!!view.contentDOM.querySelector('.jot-live-preview-table-cell--active')");
+  await c.command('Input.insertText',{text:'!'});
+  await wait(`editor.confirmedValue===${JSON.stringify(typingTable.replace('two','two!'))}`);
+  await wait(`(() => {
+    const cell = view.contentDOM.querySelector('.jot-live-preview-table-cell--active');
+    if (!cell) return false;
+    const style = getComputedStyle(cell), pane = view.scrollDOM.getBoundingClientRect();
+    const top = cell.getBoundingClientRect().top +
+      parseFloat(style.getPropertyValue('--jot-live-table-caret-block-start'));
+    const height = parseFloat(style.getPropertyValue('--jot-live-table-caret-height'));
+    return Math.abs(2 * top + height - pane.top - pane.bottom) <= 8;
+  })()`,5000);
+  await c.evaluate('editor.input.setTypewriterMode(false)');
+  await frame();
+  assert.deepEqual(await contentPadding(),normalPadding,'disabling restores the original content padding');
+
+  await c.evaluate(`document.querySelector('#structural-test').style.height=${JSON.stringify(paneHeight)}`);
+
   await load("\\[x+1\\]\n\ntail", 3);
   assert.equal(await c.evaluate("!!view.contentDOM.querySelector('.jot-live-preview-source-math-block:not(.jot-live-preview-structural-line)')"),true);
   await c.command('Input.insertText', {text:'y'});

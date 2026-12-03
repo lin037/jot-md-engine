@@ -83,6 +83,7 @@ export function markLivePreviewUserScroll(view: EditorView): void {
  */
 export interface LivePreviewViewportAnchor {
   readonly sourceOffset: number;
+  readonly sourceEnd: number;
   readonly blockOffset: number;
   readonly scrollLeft: number;
 }
@@ -101,6 +102,7 @@ export function captureLivePreviewViewport(view: EditorView): LivePreviewViewpor
   }
   return {
     sourceOffset: block.from,
+    sourceEnd: block.to,
     blockOffset: documentTop - block.top,
     scrollLeft: view.scrollDOM.scrollLeft,
   };
@@ -111,7 +113,11 @@ export function restoreLivePreviewViewport(
   anchor: LivePreviewViewportAnchor,
 ): void {
   const block = view.lineBlockAt(anchor.sourceOffset);
-  const requestedTop = block.top + anchor.blockOffset - view.documentPadding.top;
+  // A window change may replace native source rows with one opaque widget.
+  // The old in-row offset has no meaning inside that different line block.
+  const requestedTop = block.from === anchor.sourceOffset && block.to === anchor.sourceEnd
+    ? block.top + anchor.blockOffset - view.documentPadding.top
+    : view.scrollDOM.scrollTop;
   const maximumTop = Math.max(0, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight);
   const targetTop = clamp(requestedTop, 0, maximumTop);
   // Setting scrollTop/scrollLeft even when the value is unchanged is observable
@@ -128,22 +134,41 @@ export function restoreLivePreviewViewport(
 /** Compensate only the synchronous movement of a focused native caret below an async block.
  * Sampling at commit time respects any scroll or selection change during rendering. */
 export function preserveVisibleCaret(view: EditorView, sourceEnd: number, commit: () => void): void {
+  const commitAndMeasure = () => {
+    commit();
+    // Finish CodeMirror's own height and viewport compensation before paint.
+    // A ResizeObserver alone can leave one frame of the expanded widget at
+    // the old scroll position, even when the eventual anchor is correct.
+    view.requestMeasure();
+    view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+  };
   const selection = view.state.selection.main;
   if (!view.hasFocus || view.composing || !selection.empty || selection.head < sourceEnd || sourceLines.has(view)) {
-    commit();
+    commitAndMeasure();
     return;
   }
   const native = view.dom.ownerDocument.getSelection();
   const caret = native?.rangeCount === 1 && native.isCollapsed ? native.getRangeAt(0) : undefined;
   if (!caret || !view.contentDOM.contains(caret.startContainer)) {
-    commit();
+    commitAndMeasure();
     return;
   }
-  const before = caret.getBoundingClientRect();
+  let measure = () => caret.getBoundingClientRect();
+  let before = measure();
+  if (before.height === 0) {
+    // An empty native line can have a collapsed DOM range with no box.
+    // Its physical CodeMirror row still anchors the cursor below the diagram.
+    const { node } = view.domAtPos(selection.head);
+    const row = (node.nodeType === 1 ? node as Element : node.parentElement)?.closest(".cm-line");
+    if (row && view.posAtDOM(row) === view.state.doc.lineAt(selection.head).from) {
+      measure = () => row.getBoundingClientRect();
+      before = measure();
+    }
+  }
   const pane = view.scrollDOM.getBoundingClientRect();
-  commit();
+  commitAndMeasure();
   if (before.height && before.top >= pane.top && before.bottom <= pane.bottom) {
-    const after = caret.getBoundingClientRect();
+    const after = measure();
     if (after.height && Math.abs(after.top - before.top) >= 1) {
       view.scrollDOM.scrollTop += (after.top - before.top) / view.scaleY;
     }
@@ -197,6 +222,7 @@ export function revealLivePreviewTableCaret(
   view: EditorView,
   cell: HTMLElement,
   margin = 8,
+  center = false,
 ): boolean {
   if (!cell.isConnected || !view.dom.contains(cell)) return false;
   const scroll = view.scrollDOM;
@@ -221,12 +247,9 @@ export function revealLivePreviewTableCaret(
       visibleTop = Math.min(visibleBottom, headerRect.bottom + Math.max(0, margin));
     }
   }
-  const verticalDelta = nearestRevealDelta(
-    caretTop,
-    caretBottom,
-    visibleTop,
-    visibleBottom,
-  );
+  const verticalDelta = center
+    ? (caretTop + caretBottom - visibleTop - visibleBottom) / (2 * view.scaleY)
+    : nearestRevealDelta(caretTop, caretBottom, visibleTop, visibleBottom);
   if (verticalDelta !== 0) {
     const maximum = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
     scroll.scrollTop = clamp(scroll.scrollTop + verticalDelta, 0, maximum);

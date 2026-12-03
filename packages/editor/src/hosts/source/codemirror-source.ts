@@ -43,6 +43,7 @@ import {
 } from "../../adapter/index.js";
 import { createDefaultEditorCommandRegistry } from "../../components/commands.js";
 import { EditorCommandRegistry, type EditorCommandExecution, type EditorCommandResult, type EditorImage, type SaveEditorImage, type TableInsertionSize } from "../../core/commands/index.js";
+import { typewriterMode, typewriterModeEnabled } from "../shared/typewriter.js";
 import { completeCodeFence, markdownEditingKeymap } from "./markdown-keymap.js";
 import { engineSynchronization, requestedOrigin, sourceReadOnlyFilter,
   synchronizedFromEngine } from "./synchronization.js";
@@ -92,6 +93,8 @@ export interface CodeMirrorSourceOptions {
   readonly saveImage?: SaveEditorImage;
   readonly extensions?: readonly Extension[];
   readonly lineWrapping?: boolean;
+  /** Center the current row while typing. Defaults to false. */
+  readonly typewriter?: boolean;
   /** Complete a standalone opening code fence on Enter. Defaults to true. */
   readonly autoCloseCodeFences?: boolean;
   readonly readOnly?: boolean;
@@ -154,6 +157,7 @@ export class CodeMirrorSource {
   readonly #unsubscribeCommands: () => void;
   readonly #unsubscribeLocale: () => void;
   readonly #editable = new Compartment();
+  readonly #typewriter = new Compartment();
   readonly #imageInput?: ImageInput;
   readonly #commandBindings = new Compartment();
   #desired: DesiredInputState;
@@ -236,6 +240,7 @@ export class CodeMirrorSource {
           },
         },
       }),
+      this.#typewriter.of(options.typewriter === true ? typewriterMode : []),
       this.#editable.of([
         EditorState.readOnly.of(options.readOnly ?? false),
         EditorView.editable.of(!(options.readOnly ?? false)),
@@ -392,6 +397,12 @@ export class CodeMirrorSource {
   focus(): void {
     this.#assertLive();
     this.view.focus();
+  }
+
+  setTypewriterMode(enabled: boolean): void {
+    this.#assertLive();
+    if (this.view.state.facet(typewriterModeEnabled) === enabled) return;
+    this.view.dispatch({ effects: this.#typewriter.reconfigure(enabled ? typewriterMode : []) });
   }
 
   setReadOnly(readOnly: boolean): void {

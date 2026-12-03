@@ -21,7 +21,7 @@ export class PluginCodeBlock implements RenderComponent {
     this.#host = host;
     this.#runtime = runtime;
     this.#resolved = resolved;
-    queueMicrotask(() => { if (!this.#disposed) this.#render(); });
+    this.#render();
   }
 
   update(node: RenderNode): void {
@@ -74,30 +74,35 @@ export class PluginCodeBlock implements RenderComponent {
       const status = this.#host.querySelector<HTMLElement>(".jot-plugin-block__status");
       if (status !== null) status.title = error instanceof Error ? error.message : String(error);
     };
-    try {
-      const result = this.#resolved.renderer.render({
-        source,
-        language: this.#resolved.language,
-        document: this.#host.ownerDocument,
-        element: this.#host,
-        signal: abort.signal,
-        nodeId: this.#node.id,
-        cacheScope: this.#runtime,
-        invalidateLayout: () => { if (!abort.signal.aborted) this.invalidateLayout(); },
-      });
-      if (result !== null && typeof result === "object" && "then" in result) {
-        if (preserve) this.#host.setAttribute("aria-busy", "true");
-        else this.#fallback(source, "正在渲染图表…");
-        void Promise.resolve(result).then(rendered => {
-          if (abort.signal.aborted) return;
-          const anchoredCommit = this.#runtime.options.commitAsyncBlock;
-          if (anchoredCommit) anchoredCommit(Number(this.#node.sourceRange.to), () => commit(rendered));
-          else commit(rendered);
-        }).catch(fail);
-      } else commit(result as Node);
-    } catch (error) {
-      fail(error);
-    }
+    // CodeMirror may measure the shell before the renderer runs. Attach
+    // the fallback now so mounting the widget never collapses the block.
+    if (preserve) this.#host.setAttribute("aria-busy", "true");
+    else this.#fallback(source, "正在渲染图表…");
+    queueMicrotask(() => {
+      if (abort.signal.aborted) return;
+      try {
+        const result = this.#resolved.renderer.render({
+          source,
+          language: this.#resolved.language,
+          document: this.#host.ownerDocument,
+          element: this.#host,
+          signal: abort.signal,
+          nodeId: this.#node.id,
+          cacheScope: this.#runtime,
+          invalidateLayout: () => { if (!abort.signal.aborted) this.invalidateLayout(); },
+        });
+        if (result !== null && typeof result === "object" && "then" in result) {
+          void Promise.resolve(result).then(rendered => {
+            if (abort.signal.aborted) return;
+            const anchoredCommit = this.#runtime.options.commitAsyncBlock;
+            if (anchoredCommit) return anchoredCommit(Number(this.#node.sourceRange.to), this.#host, abort.signal, () => commit(rendered));
+            else commit(rendered);
+          }).catch(fail);
+        } else commit(result as Node);
+      } catch (error) {
+        fail(error);
+      }
+    });
   }
 
   #fallback(source: string, message: string): void {

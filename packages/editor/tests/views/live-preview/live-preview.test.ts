@@ -1149,11 +1149,24 @@ function active_image_source_keeps_the_last_rendered_geometry(): void {
     estimateBlockHeight: () => 729,
   });
   equal(textActive.widgetCount, 1);
+  includes(textActive.decorations, item => item.type === "replace" && item.from === imageFrom &&
+    item.to === source.length && item.widget?.kind === "image" && !item.widget.sourceCompanion);
   for (const caret of [imageFrom, source.length]) {
-    const edge = planLivePreview({source, nodes: [paragraph], selections: [{from: caret, to: caret}]});
-    includes(edge.decorations, item => item.type === "replace" && item.from === imageFrom &&
-      item.to === source.length && item.widget?.kind === "image" && !item.widget.sourceCompanion);
+    const edge = planLivePreview({ source, nodes: [paragraph], selections: [{ from: caret, to: caret }] });
+    equal(edge.widgetCount, 1);
+    includes(edge.decorations, item => item.type === "replace" && item.from === source.length &&
+      item.to === source.length && item.widget?.kind === "image" && item.widget.sourceCompanion === true);
   }
+
+  const adjacentSource = source + "![next](next.png)";
+  const adjacent = node("image", source.length, adjacentSource.length, { type: "source" });
+  const seam = planLivePreview({
+    source: adjacentSource,
+    nodes: [node("paragraph", 0, adjacentSource.length, structured(image, adjacent))],
+    selections: [{ from: source.length, to: source.length }],
+  });
+  const previews = seam.decorations.filter(item => item.type === "replace" && item.widget?.sourceCompanion);
+  equal(previews.length, 2);
 }
 
 function projected_table_caret_uses_nearest_visual_scroll_delta(): void {

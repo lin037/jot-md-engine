@@ -35,6 +35,8 @@ pub enum ProjectionAxis {
     HeadingSection,
     /// Source-ordered, windowed top-level headings under the document root.
     HeadingOutline,
+    /// Source-ordered images from a confirmed document snapshot.
+    DocumentImages,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

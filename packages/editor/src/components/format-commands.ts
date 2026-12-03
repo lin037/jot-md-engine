@@ -108,8 +108,14 @@ export const formatCommands: readonly EditorCommand[] = [
       const marker = existing?.[0].slice(indent.length) ?? "";
       const insert = level === 0 ? "" : `${"#".repeat(level)} `;
       const markerStart = from + indent.length;
-      return { edits: marker === insert ? [] : [{ range: range(markerStart, markerStart + marker.length), insert }],
-        userEvent: "input.format.heading" };
+      const caret = (markerStart + insert.length) as Utf16Offset;
+      const caretInMarker = context.selection.anchor === context.selection.head &&
+        markerStart <= position && position <= markerStart + marker.length;
+      return {
+        edits: marker === insert ? [] : [{ range: range(markerStart, markerStart + marker.length), insert }],
+        ...(caretInMarker ? { selection: { anchor: caret, head: caret } } : {}),
+        userEvent: "input.format.heading",
+      };
     },
   })),
 ];

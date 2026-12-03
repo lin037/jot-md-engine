@@ -31,14 +31,20 @@ Open the command palette (`Ctrl+Shift+P`) to search commands by name or ID, or l
 | Inline code / Link | `Ctrl+Shift+C` / `Ctrl+Shift+K` | `` Ctrl+` `` / `Ctrl+K` |
 | Toggle task list | `Ctrl+Shift+9` | `Ctrl+Shift+9` |
 | Toggle task completion | `⌘⌥Enter` | `Ctrl+Alt+Enter` |
-| Set heading level 1–6 | `Ctrl+Shift+1`..`6` | `Ctrl+Alt+1`..`6` |
+| Set heading level 1–6 | `⌘1`–`⌘6` | `Ctrl+Alt+1`–`Ctrl+Alt+6` |
 | Toggle heading fold (plugin) | `Ctrl+Shift+O` | `Ctrl+Alt+F` |
+
+When the browser uses Command+number to switch tabs, use the heading toolbar or choose a different shortcut in the editor's shortcut settings.
 
 ### Opening a Link at the Cursor
 
 Place a single caret inside a Markdown link or autolink in the editor and press `⌘Enter` on macOS or `Ctrl+Enter` on Windows and Linux. The command palette also exposes this action as `link.open`. When a link opens, the shortcut takes precedence over continuing after the block.
 
 Set `livePreview.onOpenLink` to handle link opening in the host application. By default, the editor opens the link in a new tab.
+
+### Viewing Images
+
+In Live Preview, hover over an image and click the preview icon in its top-right corner. Use the viewer to switch images in document order, zoom, view at original size, or copy the current image's source. Click the image itself to edit its Markdown. Press Esc or click **Close** to return to your previous caret position.
 
 ### Search & Replace
 

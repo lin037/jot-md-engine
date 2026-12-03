@@ -75,9 +75,9 @@ export class RenderRuntime {
       `:plugin:${JSON.stringify([plugin.pluginId, plugin.language])}`);
   }
 
-  axis(key: string, estimatedSize: number): VirtualAxis {
+  axis(key: string, estimatedSize: number, reuseEstimate = false): VirtualAxis {
     const existing = this.#axes.get(key);
-    if (existing?.estimatedSize === estimatedSize) {
+    if (existing !== undefined && (reuseEstimate || existing.estimatedSize === estimatedSize)) {
       this.#axes.delete(key);
       this.#axes.set(key, existing);
       return existing;

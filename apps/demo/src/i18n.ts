@@ -474,6 +474,7 @@ export interface DemoMessages {
   readonly styleCodeScroll: string;
   readonly styleCodeWrapOption: string;
   readonly styleFontSize: string;
+  readonly styleTypewriter: string;
   readonly styleThemeDark: string;
   readonly styleThemeLight: string;
   readonly stylePlugins: string;
@@ -605,6 +606,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCodeScroll: "横向滚动",
     styleCodeWrapOption: "自动换行",
     styleFontSize: "字号",
+    styleTypewriter: "打字机模式",
     styleThemeDark: "深色主题",
     styleThemeLight: "浅色主题",
     stylePlugins: "内置插件",
@@ -748,6 +750,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCodeScroll: "Horizontal scroll",
     styleCodeWrapOption: "Wrap lines",
     styleFontSize: "Size",
+    styleTypewriter: "Typewriter mode",
     styleThemeDark: "Dark theme",
     styleThemeLight: "Light theme",
     stylePlugins: "Plugins",
@@ -891,6 +894,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCodeScroll: "水平捲動",
     styleCodeWrapOption: "自動換行",
     styleFontSize: "字級",
+    styleTypewriter: "打字機模式",
     styleThemeDark: "深色主題",
     styleThemeLight: "淺色主題",
     stylePlugins: "內建外掛",
@@ -1034,6 +1038,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCodeScroll: "横スクロール",
     styleCodeWrapOption: "自動折り返し",
     styleFontSize: "文字サイズ",
+    styleTypewriter: "タイプライターモード",
     styleThemeDark: "ダークテーマ",
     styleThemeLight: "ライトテーマ",
     stylePlugins: "プラグイン",

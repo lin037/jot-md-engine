@@ -56,6 +56,8 @@ pub fn project_partial(
         .map(|slice| {
             if slice.axis == ProjectionAxis::HeadingSection {
                 heading_section_operation(text, prefix, slice, &request.mode, false)
+            } else if slice.axis == ProjectionAxis::DocumentImages {
+                empty_operation(slice)
             } else if slice.parent_id == "0" && slice.axis == ProjectionAxis::SyntaxChildren {
                 project_partial_root(text, prefix, dirty_ranges, revision, slice, &request.mode)
             } else {
@@ -80,6 +82,7 @@ pub fn project_source_fallback(
                 slice.axis,
                 ProjectionAxis::HeadingSection
                     | ProjectionAxis::HeadingOutline
+                    | ProjectionAxis::DocumentImages
                     | ProjectionAxis::QuoteLines
             ) {
                 empty_operation(slice)
@@ -141,6 +144,25 @@ fn project_slice(
             heading_section_operation(text, syntax, slice, mode, true)
         }
         ProjectionAxis::HeadingOutline => outline::operation(syntax, parent, slice, mode),
+        ProjectionAxis::DocumentImages => {
+            if parent.id != syntax.root().id {
+                return empty_operation(slice);
+            }
+            let mut images: Vec<_> = syntax
+                .nodes()
+                .iter()
+                .filter(|node| matches!(node.kind, NodeKind::Image { .. }))
+                .collect();
+            // Incremental syntax storage is keyed by identity, not source order.
+            images.sort_unstable_by_key(|node| node.source_range.from);
+            window_operation(
+                slice,
+                images
+                    .into_iter()
+                    .map(|node| render_node(text, syntax, node, mode, 0))
+                    .collect(),
+            )
+        }
     }
 }
 

@@ -136,17 +136,28 @@ function registry_native_actions_and_remapped_shortcuts_have_one_identity(): voi
 function default_shortcuts_follow_the_host_platform(): void {
   const mac = createDefaultEditorCommandRegistry("MacIntel");
   const linux = createDefaultEditorCommandRegistry("Linux x86_64");
+  for (let level = 1; level <= 6; level++) {
+    const key = String(level), command = `format.heading-${level}`;
+    equal(mac.shortcutForEvent({ key, metaKey: true }, true)?.command, command);
+    equal(linux.shortcutForEvent({ key, ctrlKey: true, altKey: true })?.command, command);
+  }
+  const firstHeading = { key: "1", metaKey: true };
   const shiftedDigit = { key: "!", code: "Digit1", ctrlKey: true, shiftKey: true };
-  equal(mac.shortcutForEvent(shiftedDigit, true)?.command, "format.heading-1");
+  equal(mac.shortcutForEvent(shiftedDigit, true), undefined);
   equal(linux.shortcutForEvent(shiftedDigit), undefined);
   equal(mac.shortcutForEvent({ key: "F3" }, true), undefined);
   equal(linux.shortcutForEvent({ key: "F3" })?.command, "search.next");
   equal(mac.shortcutForEvent({ key: "ArrowRight", metaKey: true, altKey: true }, true), undefined);
   equal(linux.shortcutForEvent({ key: "ArrowRight", ctrlKey: true, altKey: true })?.command, "table.insert-column-after");
   mac.configureShortcuts({ "format.heading-1": null });
-  equal(mac.shortcutForEvent(shiftedDigit, true), undefined);
-  mac.resetShortcuts();
+  equal(mac.shortcutForEvent(firstHeading, true), undefined);
+  mac.configureShortcuts({ "format.heading-1": "Ctrl-Shift-1" });
   equal(mac.shortcutForEvent(shiftedDigit, true)?.command, "format.heading-1");
+  mac.resetShortcuts();
+  equal(mac.shortcutForEvent(firstHeading, true)?.command, "format.heading-1");
+  mac.setShortcutDefaults({}, { "format.bold": "Meta-1" }, "mac");
+  equal(mac.shortcutForEvent(firstHeading, true)?.command, "format.bold");
+  equal(mac.shortcuts.some(binding => binding.id === "format.heading-1"), false);
 }
 
 function link_commands_reuse_the_destination_without_wrapping_it_again(): void {
@@ -190,6 +201,9 @@ function optional_shortcuts_and_new_formats_use_registered_commands(): void {
   equal(text(execute("format.task-list", "+ [x] item", 6).state), "item");
   equal(text(execute("format.paragraph", "  #### title", 8).state), "  title");
   equal(execute("format.heading-4", "#### title", 5).result.edits?.length, 0);
+  equal(text(type(execute("format.heading-2", "").state, "标题")), "## 标题");
+  equal(text(type(execute("format.heading-1", "  ### title", 4).state, "new ")), "  # new title");
+  equal(text(type(execute("format.paragraph", "  ### title", 4).state, "new ")), "  new title");
 }
 
 inserted_blocks_accept_the_first_keystroke_at_their_content();

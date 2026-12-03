@@ -34,7 +34,7 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
   let dirty = true;
   let panelVisible = false;
 
-  const cards = document.querySelector<HTMLElement>("#metric-cards")!;
+  const metrics = document.querySelector(".performance-metrics")!;
   let activeHint: HTMLButtonElement | undefined;
   let pinned = false;
   function showHint(button?: HTMLButtonElement): void {
@@ -44,7 +44,7 @@ export function bindRuntimePanel(editor: MarkdownEditor, root: HTMLElement) {
     pinned = false;
   }
   const hints = new AbortController();
-  for (const trigger of cards.querySelectorAll<HTMLButtonElement>("dt button")) {
+  for (const trigger of metrics.querySelectorAll<HTMLButtonElement>("dt button")) {
     const term = trigger.parentElement!;
     term.addEventListener("pointerenter", event => {
       if (event.pointerType !== "touch" && !pinned) showHint(trigger);

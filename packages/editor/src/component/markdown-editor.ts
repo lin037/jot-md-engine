@@ -34,6 +34,8 @@ import {
 } from "../observability/index.js";
 import { installMarkdownEditorStyles } from "./styles.js";
 import { mountEditorCommandUI } from "./command-palette.js";
+import { mountEditorImagePreview } from "./image-preview.js";
+import { readEditorImageGallery } from "./image-gallery.js";
 import type { EditorSearchQuery } from "../hosts/source/search.js";
 import { safeUtf16Offset } from "../components/common/render-utils.js";
 import { applyEditorTypography, validateEditorLayoutStyle, type EditorLayoutStyle } from "../layout/pretext/options.js";
@@ -119,6 +121,7 @@ export class MarkdownEditor {
   readonly #onError: ((error: unknown) => void) | undefined;
   readonly #unsubscribeEvents: () => void;
   readonly #commandUI: ReturnType<typeof mountEditorCommandUI>;
+  readonly #disposeImagePreview: () => void;
   readonly #plugins: EditorPluginRegistry;
   readonly #commandActions = new Map<string, { run: () => boolean; available: () => boolean }>();
   readonly #commandListeners = new Set<(event: EditorCommandExecution) => void>();
@@ -367,6 +370,9 @@ export class MarkdownEditor {
       focusEditor: () => this.focus(),
       ...(options.openShortcutSettings === undefined ? {} : { openShortcutSettings: options.openShortcutSettings }),
     });
+    this.#disposeImagePreview = mountEditorImagePreview(this.#root, () => this.focus(), signal =>
+      readEditorImageGallery(this.session, () => this.input.settled(),
+        options.livePreview?.resolveImageSrc ?? options.resolveImageSrc, signal));
     this.inputPane.addEventListener("keydown", this.#onLinkKeyDown, true);
     this.#root.addEventListener("keydown", this.#onShortcutKeyDown);
     try { this.#plugins.activate(this); } catch (error) { this.dispose(); throw error; }
@@ -702,6 +708,7 @@ export class MarkdownEditor {
     this.inputPane.removeEventListener("keydown", this.#onLinkKeyDown, true);
     this.#root.removeEventListener("keydown", this.#onShortcutKeyDown);
     this.#commandUI.dispose();
+    this.#disposeImagePreview();
     this.headingFolds.dispose();
     this.livePreview.dispose();
     this.input.dispose();

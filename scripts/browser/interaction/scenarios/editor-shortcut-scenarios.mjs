@@ -15,7 +15,7 @@ export async function runShortcutScenarios({ c, load, confirmed, results }) {
   async function press(shortcut) {
     const parts = shortcut.split('-');
     const name = parts.pop();
-    const flags = { Mod: mac ? 4 : 2, Ctrl: 2, Alt: 1, Shift: 8 };
+    const flags = { Mod: mac ? 4 : 2, Meta: 4, Ctrl: 2, Alt: 1, Shift: 8 };
     const modifiers = parts.reduce((result, part) => result | flags[part], 0);
     const letter = /^[a-z]$/u.test(name);
     const digit = /^[0-9]$/u.test(name);

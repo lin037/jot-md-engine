@@ -26,7 +26,9 @@ const assets = createServer((request, response) => {
       "content-type": "image/svg+xml",
       "cache-control": "max-age=600",
     });
-    response.end('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200"><rect width="400" height="200" fill="teal"/></svg>');
+    const preview = key.endsWith("preview-large.svg");
+    const width = preview ? 1400 : 400, height = preview ? 900 : 200;
+    response.end(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="teal"/></svg>`);
   };
   if (!key.includes("delayed") || responses.has(key)) send();
   else {
@@ -74,6 +76,9 @@ try {
       const endpoint={
         postMessage(request) {
           probe.outgoing.push(request.body.type);
+          if (request.body.type === "project" && request.body.projection.slices.some(slice=>slice.axis==="document-images")) {
+            probe.imageQueries=(probe.imageQueries??0)+1;
+          }
           if (held.open && request.body.type==="open-document") {
             probe.open=()=>worker.postMessage(request);
             return;
@@ -182,6 +187,126 @@ try {
     await evaluate("probe.open();delete probe.open");
     await wait("probe.ready");
     assert.equal(await evaluate("view.state.readOnly"), true);
+  }
+
+  if (cases.length === 0 || cases.includes("preview")) {
+    const destination = imageOrigin + "/preview-large.svg";
+    const markdown = `<img src="${destination}" width="240" alt="diagram">`;
+    const nextMarkdown = `![offscreen](${imageOrigin}/offscreen.svg "original title")`;
+    const source = "before\n\n" + markdown + "\n\n" +
+      "separate paragraph and some editable text\n\n".repeat(140) + nextMarkdown;
+    const image = 'img.jot-image[alt="diagram"]';
+    const trigger = ".jot-image-preview-trigger";
+    const dialog = "dialog.jot-image-preview";
+    const visibleDialog = `!!document.querySelector('${dialog}[open]')`;
+    const point = selector => evaluate(`(() => {
+      const box=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return {x:box.left+box.width/2,y:box.top+box.height/2};
+    })()`);
+    const click = async selector => {
+      const position = await point(selector);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await c.command("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...position });
+      }
+    };
+    const pressEscape = async () => {
+      for (const type of ["keyDown", "keyUp"]) {
+        await c.command("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape" });
+      }
+      await wait("!(" + visibleDialog + ")", 3000);
+    };
+    const start = async mode => {
+      await evaluate(`startEditor(${JSON.stringify(source)},${JSON.stringify(mode)},{})`);
+      await wait(`probe.ready&&document.querySelector(${JSON.stringify(image)})?.naturalWidth>0`);
+    };
+
+    const showTrigger = async () => {
+      await c.command("Input.dispatchMouseEvent", { type:"mouseMoved", x:4, y:4 });
+      await c.command("Input.dispatchMouseEvent", { type:"mouseMoved", ...await point(image) });
+      await wait(`document.querySelector('${trigger}')?.hidden===false`, 3500);
+      const geometry = await evaluate(`(() => {
+        const photo=document.querySelector(${JSON.stringify(image)}).getBoundingClientRect();
+        const button=document.querySelector('${trigger}').getBoundingClientRect();
+        return {left:photo.left,right:photo.right,top:photo.top,bottom:photo.bottom,
+          buttonLeft:button.left,buttonRight:button.right,buttonTop:button.top,buttonBottom:button.bottom};
+      })()`);
+      assert(geometry.buttonRight <= geometry.right && geometry.buttonLeft >= geometry.left &&
+        geometry.buttonTop >= geometry.top && geometry.buttonBottom <= geometry.bottom, "preview icon stays inside the image");
+      assert(geometry.right - geometry.buttonRight <= 9, "preview icon hugs the top-right corner");
+      const start = await point(image), end = await point(trigger);
+      for (let step = 1; step <= 8; step++) {
+        await c.command("Input.dispatchMouseEvent", {type:"mouseMoved",
+          x:start.x+(end.x-start.x)*step/8,y:start.y+(end.y-start.y)*step/8});
+      }
+      assert.equal(await evaluate(`document.querySelector('${trigger}').hidden`), false,
+        "pointer motion from the image to its preview icon preserves hover");
+    };
+
+    await start("preview");
+    await click(image);
+    assert.equal(await evaluate(visibleDialog), false, "read-only image clicks retain their behavior");
+
+    await start("live-preview");
+    await evaluate("view.focus()");
+    const before = await evaluate("view.state.selection.main.head");
+    const scroll = await evaluate("view.scrollDOM.scrollTop");
+    assert.equal(await evaluate("!!view.contentDOM.querySelector('img[alt=offscreen]')"), false);
+    assert.equal(await evaluate("probe.imageQueries??0"), 0, "editing never builds the image list");
+    await evaluate(`Object.defineProperty(navigator,"clipboard",{configurable:true,
+      value:{writeText:async text=>{window.copiedImageSource=text}}})`);
+    await showTrigger();
+    await click(trigger);
+    await wait(visibleDialog, 3500);
+    await wait(`document.querySelector('${dialog} img')?.naturalWidth===1400 &&
+      document.querySelector('${dialog} .jot-image-preview__size').disabled===false`);
+    assert.equal(await evaluate(`document.querySelector('${dialog} img').src`), destination);
+    assert.equal(await evaluate(`document.querySelector('${dialog} .jot-image-preview__viewport').scrollWidth ===
+      document.querySelector('${dialog} .jot-image-preview__viewport').clientWidth`), true, "fit mode fits horizontally");
+    await click(".jot-image-preview__size");
+    assert.equal(await evaluate(`document.querySelector('${dialog} .jot-image-preview__viewport').scrollWidth>` +
+      `document.querySelector('${dialog} .jot-image-preview__viewport').clientWidth`), true, "original size can be scrolled");
+    const originalWidth = await evaluate(`document.querySelector('${dialog} img').width`);
+    await click(".jot-image-preview__zoom-in");
+    assert((await evaluate(`document.querySelector('${dialog} img').width`)) > originalWidth);
+    await click(".jot-image-preview__zoom-out");
+    assert(Math.abs(await evaluate(`document.querySelector('${dialog} img').width`) - originalWidth) <= 1);
+    await wait("document.querySelector('.jot-image-preview__next').disabled===false");
+    assert.equal(await evaluate("document.querySelector('.jot-image-preview__count').textContent"), "1 / 2");
+    await click(".jot-image-preview__next");
+    await wait(`document.querySelector('${dialog} img')?.alt==='offscreen' &&
+      document.querySelector('${dialog} img')?.hidden===false`);
+    assert.equal(await evaluate("document.querySelector('.jot-image-preview__count').textContent"), "2 / 2");
+    await click(".jot-image-preview__copy");
+    await wait(`window.copiedImageSource===${JSON.stringify(nextMarkdown)}`);
+    for (const type of ["keyDown", "keyUp"]) {
+      await c.command("Input.dispatchKeyEvent", { type, key:"ArrowLeft", code:"ArrowLeft" });
+    }
+    await wait(`document.querySelector('${dialog} img')?.alt==='diagram' &&
+      document.querySelector('${dialog} img')?.hidden===false`);
+    await click(".jot-image-preview__copy");
+    await wait(`window.copiedImageSource===${JSON.stringify(markdown)}`);
+    assert.equal(await evaluate("probe.imageQueries"), 1);
+    assert.equal(await evaluate("editor.session.adapter.projection.totalChildren('0','document-images')"), 0,
+      "the image list stays out of the editing projection");
+    assert.equal(await evaluate("view.scrollDOM.scrollTop"), scroll, "navigating offscreen images leaves editing scroll alone");
+    assert.equal(await evaluate("editor.value"), source);
+    await pressEscape();
+    await wait("view.hasFocus");
+    assert.equal(await evaluate("view.state.selection.main.head"), before, "opening preview preserves the editing caret");
+
+    await click(image);
+    await wait(`view.contentDOM.textContent.includes(${JSON.stringify(markdown)})`, 3500);
+    assert.equal(await evaluate(visibleDialog), false, "clicking the rendered image still enters source");
+    await click(image);
+    assert.equal(await evaluate(visibleDialog), false, "clicking the image beside its source still edits");
+    await showTrigger();
+    await click(trigger);
+    await wait(visibleDialog, 3500);
+    assert.equal(await evaluate("editor.value"), source, "image preview never changes Markdown");
+    await click(".jot-image-preview__close");
+    await wait("!(" + visibleDialog + ")", 3000);
+    await wait(`view.hasFocus&&view.contentDOM.textContent.includes(${JSON.stringify(markdown)})`);
+    evidence.imagePreview = { passed:true, mode:"live-preview" };
   }
 
   if (cases.length === 0 || cases.includes("images")) {

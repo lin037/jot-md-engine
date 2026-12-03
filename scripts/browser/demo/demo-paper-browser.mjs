@@ -40,6 +40,7 @@ try {
  await choose('#editor-locale', 2);
  assert.equal(await toolbarBold(), 'Bold');
  assert.equal(await c.evaluate("document.querySelector('#open-performance').textContent"), 'Performance');
+ assert.equal(await c.evaluate("document.querySelector('.typewriter-option span').textContent"), 'Typewriter mode');
  assert.equal(await c.evaluate("document.querySelector('#status').textContent"), 'Synced');
  await choose('#editor-locale', 3);
  assert.equal(await toolbarBold(), '粗體');
@@ -116,7 +117,7 @@ try {
  await waitForEvaluation(c,`document.querySelector('#shortcut-dialog').open`,5000);
  await choose('#shortcut-platform',0);
  assert.equal(await shortcutLabel('command.palette'),'Control-Shift-p');
- assert.equal(await shortcutLabel('format.heading-2'),'Control-Shift-2');
+ assert.equal(await shortcutLabel('format.heading-2'),'Command-2');
  await click('#shortcut-dialog .panel-header button');
  await pressPalette('P',10,'Command-Option-Shift-Delete（⌫）');
  await c.evaluate("document.querySelector('.jot-command-overlay button').click()");
@@ -142,6 +143,23 @@ try {
  evidence.push({case:'shortcut-dialog-save-reload-conflict-reset'});
 
  await click('#open-style');
+ const typewriterSpace="document.querySelector('#editor-root .cm-scroller').style.getPropertyValue('--jot-typewriter-space')";
+ const editorPresentation=()=>c.evaluate(`(()=>{
+   const content=document.querySelector('#editor-root .cm-content'), typography=getComputedStyle(content);
+   return {font:typography.fontFamily, size:typography.fontSize, livePreview:content.classList.contains('jot-live-preview-content')};
+ })()`);
+ const presentation=await editorPresentation();
+ assert.equal(presentation.livePreview,true);
+ assert.equal(await c.evaluate("document.querySelector('#typewriter').checked"),false);
+ assert.equal(await c.evaluate(typewriterSpace),'');
+ await click('#typewriter');
+ await waitForEvaluation(c,`parseFloat(${typewriterSpace}) > 0`,5000);
+ assert.deepEqual(await editorPresentation(),presentation,'enabling typewriter mode preserves the editor font and live preview');
+ await click('#typewriter');
+ await waitForEvaluation(c,`${typewriterSpace} === ''`,5000);
+ assert.deepEqual(await editorPresentation(),presentation,'disabling typewriter mode preserves the editor font and live preview');
+ assert.equal(await source(),initialSource,'toggling typewriter mode preserves Markdown');
+ await settle();
  await click('#css-example');
  const headingColor=()=>c.evaluate(`getComputedStyle(document.querySelector('#editor-root .jot-md-heading')).color`);
  assert.equal(await headingColor(),'rgb(16, 138, 118)','CSS applied to editor headings');
@@ -165,6 +183,21 @@ try {
  await click('#open-performance');
  await c.command('Emulation.setDeviceMetricsOverride',{width:1837,height:1014,deviceScaleFactor:1,mobile:false});
  await settle();
+ const metricsFit=()=>c.evaluate(`(()=>{
+   const list=document.querySelector('.performance-metrics'), rows=[...list.children];
+   const right=list.getBoundingClientRect().right;
+   const borderless=style=>[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth]
+     .every(width=>width==='0px');
+   return rows.length===5 && rows.every(row=>{
+     const label=row.querySelector('button'), value=row.querySelector('dd');
+     const labelStyle=getComputedStyle(label);
+     const labelBox=label.getBoundingClientRect(), valueBox=value.getBoundingClientRect();
+     return borderless(getComputedStyle(row)) && borderless(labelStyle) &&
+       labelStyle.backgroundColor==='rgba(0, 0, 0, 0)' &&
+       labelBox.right<=valueBox.left && Math.abs(valueBox.right-right)<1;
+   });
+ })()`);
+ assert(await metricsFit(),'performance metrics are borderless with aligned values');
  assert.equal(await c.evaluate(`document.querySelector('#metric-parse').textContent`),'—','opening a document alone has no post-edit parse duration');
  await screenshot('workspace-wide');
  await click('#load-large');
@@ -178,20 +211,20 @@ try {
  })()`);
  assert(runtime.mounted>0 && runtime.mounted<350 && runtime.total>5000 && runtime.log>0 && runtime.log<=12,JSON.stringify(runtime));
  assert.match(runtime.heap,/MiB|仅 Chromium 可查看|Chromium only/);
- const pos=await c.evaluate(`(()=>{const box=document.querySelector('#metric-cards button').getBoundingClientRect();return{x:box.x+6,y:box.y+box.height/2}})()`);
+ const pos=await c.evaluate(`(()=>{const box=document.querySelector('.performance-metrics button').getBoundingClientRect();return{x:box.x+6,y:box.y+box.height/2}})()`);
  await c.command('Input.dispatchMouseEvent',{type:'mouseMoved',...pos});
  assert(await c.evaluate(`document.querySelector('#hint-confirm').checkVisibility()`),'hover opens the local metric hint');
  await c.command('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
  assert(!await c.evaluate(`document.querySelector('#hint-confirm').checkVisibility()`),'leaving the metric hides the hint');
- const term = '#metric-cards button[aria-describedby="hint-confirm"]';
+ const term = '.performance-metrics button[aria-describedby="hint-confirm"]';
  await c.evaluate(`document.querySelector('${term}').focus()`);
  assert(await c.evaluate(`document.querySelector('#hint-confirm').checkVisibility()`),'keyboard focus explains what the Worker confirmed');
  await c.command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
  await c.command('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
  assert(await c.evaluate(`!document.querySelector('#hint-confirm').checkVisibility() && !document.querySelector('#inspector').hidden`),'Escape dismisses the hint first');
- await click('#metric-cards button[aria-describedby="hint-parse"]');
+ await click('.performance-metrics button[aria-describedby="hint-parse"]');
  assert(await c.evaluate(`document.querySelector('#hint-parse').checkVisibility() && document.querySelector('#hint-parse').textContent.includes('仍能保存')`));
- await click('#metric-cards button[aria-describedby="hint-parse"]');
+ await click('.performance-metrics button[aria-describedby="hint-parse"]');
  for (const width of [1837, 1024]) {
    await c.command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
    await settle();
@@ -205,6 +238,7 @@ try {
  await c.command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  await c.command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
  await settle();
+ assert(await metricsFit(),'metric labels and values fit on a narrow screen');
  const tap=await c.evaluate(`(()=>{const r=document.querySelector('${term}').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
  for(const open of [true,false]) {
    await c.command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[tap]});

@@ -1,7 +1,9 @@
 import { sourceSnapshot } from "../shared/source-snapshot.js";
+import { typewriterModeEnabled } from "../shared/typewriter.js";
 import { selectionMatchesSearchQuery } from "../shared/search-engine.js";
 import type { ProjectionSlice, RenderNode, Revision, Utf16Offset } from "@jot-md/editor-protocol";
 import { countColumn, EditorSelection, Text, Transaction, type ChangeSpec, type EditorState, type Extension, type TransactionSpec } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { deleteMarkupBackward, insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { getIndentUnit, indentString, indentUnit, syntaxTree } from "@codemirror/language";
 import { movedOrderedListNumber, orderedListLine, resolveListEnter, type OrderedListLine } from "../../components/list-commands.js";
@@ -109,7 +111,9 @@ import {
   resolveLivePreviewBlockExit,
   resolveLivePreviewOpeningNavigation,
   resolveLivePreviewOpeningRange,
+  resolveLivePreviewTrailingFenceBody,
   resolveLivePreviewVerticalNavigation,
+  type LivePreviewBlockReplacement,
 } from "./vertical-navigation.js";
 import {
   livePreviewRange,
@@ -119,6 +123,8 @@ import {
 } from "./types.js";
 
 type FoldRange = import("../folding/heading-fold.js").HeadingFoldRange;
+
+const MANUAL_SCROLL_QUIET_MS = 180;
 
 function visibleSegments(range: { readonly from: number; readonly to: number }, folds: readonly FoldRange[]): Array<{ from: number; to: number }> {
   const result: Array<{ from: number; to: number }> = [];
@@ -203,6 +209,8 @@ export class LivePreviewController {
   readonly #allowUnspacedFenceLanguage: boolean;
   #layoutEpoch = 0;
   #userScrollEpoch = 0;
+  #lastManualScrollAt = -Infinity;
+  #lastViewportScrollAt = -Infinity;
   #endFollowGeneration = 0;
   readonly #pretext: LivePreviewPreTextEstimator;
   readonly #editPolicy = new LivePreviewEditPolicy();
@@ -249,6 +257,7 @@ export class LivePreviewController {
   // protected-range policy。否则连续大粘贴时既可能清空投影，又可能用旧 cell
   // sourceRange 拦截新文本。
   #awaitingConfirmation = false;
+  #pendingTrailingFenceBody: LivePreviewBlockReplacement | undefined;
   #lastProjectionKey = "";
   // 根节点投影与 table 的稀疏行/cell 详情使用不同粒度：根窗口较粗以限制协议
   // 往返，详情窗口较细以避免滚入同一根窗口时长期只能显示纯文本兜底。
@@ -448,10 +457,15 @@ export class LivePreviewController {
     this.#searchScrollTarget = undefined;
     this.#finishSearchReveal?.();
     this.#userScrollEpoch += 1;
+    this.#lastManualScrollAt = now();
     if (this.#view !== undefined) markLivePreviewUserScroll(this.#view);
   };
   readonly #onScrollPointerDown = (event: Event): void => {
     if (event.target === this.#view?.scrollDOM) this.#onUserScrollIntent();
+  };
+  readonly #onViewportScroll = (): void => {
+    this.#lastViewportScrollAt = now();
+    this.#onSearchGeometryChanged();
   };
   readonly #onSearchGeometryChanged = (): void => {
     const view = this.#view;
@@ -460,6 +474,32 @@ export class LivePreviewController {
       this.#revealMeasuredSearchTarget(view, target);
     }
   };
+  async #commitAsyncBlock(
+    view: EditorView,
+    end: number,
+    host: HTMLElement,
+    signal: AbortSignal,
+    commit: () => void,
+  ): Promise<void> {
+    const reserved = host.dataset["jotPluginState"] === "ready" ||
+      host.style.getPropertyValue("--jot-live-preview-deferred-height") !== "";
+    if (!reserved) {
+      // A cold renderer can grow by hundreds of pixels. Let a burst of wheel
+      // input settle before measuring with the browser's current scrollTop.
+      // Composited scrolling can deliver position changes without a matching
+      // wheel event on the scroller. Account for both input and actual motion.
+      const remaining = () => MANUAL_SCROLL_QUIET_MS - (now() - Math.max(this.#lastManualScrollAt, this.#lastViewportScrollAt));
+      let delay = remaining();
+      while (delay > 0 && !signal.aborted) {
+        await new Promise<void>(resolve => setTimeout(resolve, delay));
+        delay = remaining();
+      }
+    }
+    if (!signal.aborted && view === this.#view) {
+      preserveVisibleCaret(view, end, commit);
+    }
+  }
+
   constructor(options: LivePreviewControllerOptions) {
     this.#allowUnspacedFenceLanguage = allowsUnspacedFenceLanguage(options.session.adapter.syntaxProfile);
     this.#options = options;
@@ -498,13 +538,14 @@ export class LivePreviewController {
         this.#schedule(false);
       },
     });
-    this.extension = [this.#handle.extension, EditorView.scrollHandler.of((view, range) => {
+    this.extension = [this.#handle.extension, EditorView.scrollHandler.of((view, range, options) => {
       if (!this.#enabled || !this.#opened) return false;
       const cell = this.#selectionTableCell(view, true);
       if (cell === undefined || range.from < cell.from || range.to > cell.to) return false;
       // CodeMirror only sees the bounds of the whole replacement. Use the
       // visual cell for both carets and ranges restored by keyboard or history.
-      this.#scheduleTableReveal(view);
+      const center = options.y === "center" && view.state.facet(typewriterModeEnabled);
+      this.#scheduleTableReveal(view, { center });
       return true;
     })];
     this.#unsubscribe = options.session.subscribe((effect) => {
@@ -876,7 +917,7 @@ export class LivePreviewController {
     view.contentDOM.addEventListener("click", this.#onContentClick);
     view.scrollDOM.addEventListener("wheel", this.#onUserScrollIntent, { passive: true });
     view.scrollDOM.addEventListener("pointerdown", this.#onScrollPointerDown, true);
-    view.scrollDOM.addEventListener("scroll", this.#onSearchGeometryChanged, { passive: true });
+    view.scrollDOM.addEventListener("scroll", this.#onViewportScroll, { passive: true });
     view.scrollDOM.addEventListener("touchstart", this.#onUserScrollIntent, { passive: true });
     view.dom.ownerDocument.addEventListener("pointerup", this.#onPointerEnd, true);
     view.dom.ownerDocument.addEventListener("pointercancel", this.#onPointerEnd, true);
@@ -894,7 +935,8 @@ export class LivePreviewController {
     this.#renderRuntime = new RenderRuntime({
       root: view.dom,
       scrollElement: view.scrollDOM,
-      commitAsyncBlock: (end, commit) => preserveVisibleCaret(view, end, commit),
+      commitAsyncBlock: (end, host, signal, commit) => this.#commitAsyncBlock(view, end, host, signal, commit),
+      anchorTableScrollWithinRows: true,
       session: this.#options.session,
       ...(this.#options.pluginRegistry === undefined ? {} : { pluginRegistry: this.#options.pluginRegistry }),
       overscanPixels: 640,
@@ -1083,6 +1125,7 @@ export class LivePreviewController {
       this.#mappedTableCellElement = undefined;
       this.#tableSelectionKey = "";
       this.#awaitingConfirmation = false;
+      this.#pendingTrailingFenceBody = undefined;
       this.#refreshRequested = false;
       this.#refreshNeedsProjection = false;
       this.#refreshAfterConfirmation = false;
@@ -1297,7 +1340,7 @@ export class LivePreviewController {
     view?.contentDOM.removeEventListener("click", this.#onContentClick);
     view?.scrollDOM.removeEventListener("wheel", this.#onUserScrollIntent);
     view?.scrollDOM.removeEventListener("pointerdown", this.#onScrollPointerDown, true);
-    view?.scrollDOM.removeEventListener("scroll", this.#onSearchGeometryChanged);
+    view?.scrollDOM.removeEventListener("scroll", this.#onViewportScroll);
     view?.scrollDOM.removeEventListener("touchstart", this.#onUserScrollIntent);
     view?.dom.ownerDocument.removeEventListener("pointerup", this.#onPointerEnd, true);
     view?.dom.ownerDocument.removeEventListener("pointercancel", this.#onPointerEnd, true);
@@ -1327,7 +1370,10 @@ export class LivePreviewController {
   #pendingTableRowInput: { readonly doc: Text; readonly head: number; readonly previousFrom: number } | undefined;
 
   #onViewUpdate(update: ViewUpdate): void {
-    if (update.docChanged || update.selectionSet) releaseSourceLine(update.view);
+    if (update.docChanged || update.selectionSet) {
+      this.#lastManualScrollAt = -Infinity;
+      releaseSourceLine(update.view);
+    }
     if (update.state.readOnly) this.#tableIme?.cancel();
     this.#searchHighlights?.schedule();
     const composition = this.#emptyComposition;
@@ -1459,6 +1505,7 @@ export class LivePreviewController {
       // old viewport intent. Once editing starts, it must never move the page
       // after the input transaction; ordinary typing is not typewriter mode.
       this.#cancelTableReveal();
+      this.#pendingTrailingFenceBody = this.#enabled ? this.#mapTrailingFenceBody(update) : undefined;
       this.#source = sourceSnapshot(update.view);
       this.#sourceVersion += 1;
       this.#awaitingConfirmation = true;
@@ -1780,9 +1827,14 @@ export class LivePreviewController {
     }
     this.#applyingPlan = true;
     try {
-      preserveLivePreviewViewport(view, () => {
-        this.#handle.apply(view, plan, runtime);
-      });
+      const apply = () => this.#handle.apply(view, plan, runtime);
+      if (now() - this.#lastManualScrollAt > MANUAL_SCROLL_QUIET_MS) {
+        preserveLivePreviewViewport(view, apply);
+      } else {
+        // CodeMirror already measures and anchors the current wheel position.
+        // Do not replay a projection anchor on top of that user movement.
+        apply();
+      }
     } finally {
       this.#applyingPlan = false;
     }
@@ -1815,6 +1867,7 @@ export class LivePreviewController {
     // latest revision permanently in raw source.
     if (this.#sourceIsConfirmed()) {
       this.#awaitingConfirmation = false;
+      this.#pendingTrailingFenceBody = undefined;
       this.#optimisticTableCell = undefined;
       this.#refreshAfterConfirmation = false;
       this.#tableInputFastPath = false;
@@ -2057,7 +2110,10 @@ export class LivePreviewController {
     const pendingMappedInput = this.#awaitingConfirmation &&
       this.#tableIme?.active === true &&
       this.#selectionTableCell(view) !== undefined;
-    if (this.#awaitingConfirmation && !pendingMappedInput) return false;
+    if (this.#awaitingConfirmation && !pendingMappedInput) {
+      return event.key === "ArrowDown" && this.#pendingTrailingFenceBody !== undefined &&
+        this.#navigatePresentationBoundary(view, event);
+    }
     if (event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey &&
         !this.#searchSourceReveal && view.hasFocus &&
         !view.state.readOnly && view.state.selection.ranges.length === 1) {
@@ -2826,25 +2882,82 @@ export class LivePreviewController {
     return event.key.startsWith("Arrow") ? tableLivePreviewCommand(event) : undefined;
   }
 
+  #mapTrailingFenceBody(update: ViewUpdate): LivePreviewBlockReplacement | undefined {
+    const { doc, selection } = update.startState;
+    const line = doc.lineAt(selection.main.head);
+    const nextDoc = update.state.doc;
+    if (nextDoc.lines !== doc.lines) {
+      if (line.number === doc.lines && update.transactions.some(tr => tr.isUserEvent("input.code.fence"))) {
+        const empty = nextDoc.line(nextDoc.lines - 1);
+        return { from: empty.from, to: empty.to };
+      }
+      return undefined;
+    }
+    if (line.number !== doc.lines - 1) return undefined;
+    const body = this.#awaitingConfirmation ? this.#pendingTrailingFenceBody :
+      resolveLivePreviewTrailingFenceBody(this.#source, this.#visibleNodes, selection.main.head);
+    if (body === undefined) return undefined;
+
+    let inline = true;
+    update.changes.iterChangedRanges((from, to) => {
+      if (from < body.from || to > body.to) inline = false;
+    });
+    if (!inline) return undefined;
+    const from = update.changes.mapPos(body.from, -1), to = update.changes.mapPos(body.to, 1);
+    const nextLine = nextDoc.line(line.number);
+    // The confirmed opener and closer stayed in place. Keep the body proof
+    // only while this row cannot become a delimiter or alter a quote prefix.
+    const previous = doc.sliceString(line.from, Math.min(line.to, line.from + 256));
+    const text = nextDoc.sliceString(nextLine.from, Math.min(nextLine.to, nextLine.from + 256));
+    const prefix = text.trimStart(), previousPrefix = previous.trimStart();
+    if (previousPrefix.startsWith(">") || /^[>`~$\\]/u.test(prefix) ||
+        previous.slice(0, previous.length - previousPrefix.length) !== text.slice(0, text.length - prefix.length) ||
+        (prefix.length === 0 && nextLine.length > text.length)) return undefined;
+    return { from, to };
+  }
+
   #navigatePresentationBoundary(view: EditorView, event: KeyboardEvent): boolean {
     if (this.#searchSourceReveal || event.altKey || event.ctrlKey || event.metaKey ||
         view.state.selection.ranges.length !== 1 ||
         (!view.state.selection.main.empty && !event.shiftKey) ||
         !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
-        !this.#editPolicy.hasNavigation) return false;
+        (!this.#editPolicy.hasNavigation && this.#pendingTrailingFenceBody === undefined)) return false;
     const mac = /Mac|iPhone|iPad/.test(view.dom.ownerDocument.defaultView?.navigator.platform ?? "");
     if (this.#options.commands?.shortcutForEvent(event, mac) !== undefined) return false;
     const selection = view.state.selection.main;
     const forward = event.key === "ArrowDown" || event.key === "ArrowRight" || event.key === "End";
     const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
     const lineBoundary = event.key === "Home" || event.key === "End";
+    const caret = vertical ? view.coordsAtPos(selection.head, selection.assoc || 1) : null;
     if (vertical) {
-      const caret = view.coordsAtPos(selection.head);
       const pane = view.scrollDOM.getBoundingClientRect();
       // Offscreen motion first follows the existing reveal/measure path.
       if (caret === null || caret.bottom < pane.top || caret.top > pane.bottom) return false;
     }
     const moved = vertical ? view.moveVertically(selection, forward) : undefined;
+    if (event.key === "ArrowDown" && !event.shiftKey && !view.state.readOnly && moved !== undefined && caret !== null) {
+      const body = this.#awaitingConfirmation ? this.#pendingTrailingFenceBody :
+        resolveLivePreviewTrailingFenceBody(this.#source, this.#visibleNodes, selection.head);
+      if (body !== undefined && body.from <= selection.head && selection.head <= body.to) {
+        const doc = view.state.doc;
+        const next = view.coordsAtPos(moved.head, moved.assoc || 1);
+        // A wrapped body row still has native visual stops before the closer.
+        const withinWrappedRow = doc.lineAt(moved.head).from === doc.lineAt(selection.head).from &&
+          next !== null && (next.top + next.bottom) / 2 > caret.bottom;
+        if (!withinWrappedRow) {
+          event.preventDefault();
+          view.dispatch({
+            changes: { from: doc.length, insert: "\n" },
+            selection: { anchor: doc.length + 1 },
+            scrollIntoView: true,
+            userEvent: "input.block.exit",
+            annotations: isolateHistory.of("full"),
+          });
+          return true;
+        }
+      }
+    }
+    if (this.#awaitingConfirmation) return false;
     const opening = vertical ? resolveLivePreviewOpeningNavigation(
       this.#source, this.#visibleNodes, selection.head, moved?.head, forward ? "down" : "up",
     ) : undefined;
@@ -3157,7 +3270,7 @@ export class LivePreviewController {
     this.#renderRuntime?.refreshSelection();
     const cell = this.#tableCellElement(view, active, preferred);
     if (cell === undefined) {
-      this.#scheduleTableReveal(view, true);
+      this.#scheduleTableReveal(view, { focus: true });
       return;
     }
     this.#mappedTableCellElement = cell;
@@ -3196,7 +3309,10 @@ export class LivePreviewController {
     )].find(matches);
   }
 
-  #scheduleTableReveal(view: EditorView, focus = false, attempt = 0): void {
+  #scheduleTableReveal(
+    view: EditorView,
+    { focus = false, attempt = 0, center = false }: { focus?: boolean; attempt?: number; center?: boolean } = {},
+  ): void {
     this.#cancelTableReveal();
     const expected = this.#selectionTableCell(view, true);
     if (expected === undefined) return;
@@ -3217,16 +3333,16 @@ export class LivePreviewController {
       }
       const cell = this.#tableCellElement(view, active);
       if (cell === undefined) {
-        if (attempt < 3) this.#scheduleTableReveal(view, focus, attempt + 1);
+        if (attempt < 3) this.#scheduleTableReveal(view, { focus, attempt: attempt + 1, center });
         return;
       }
       this.#mappedTableCellElement = cell;
-      revealLivePreviewTableCaret(view, cell);
+      revealLivePreviewTableCaret(view, cell, 8, center);
       if (focus && this.#tableIme?.active !== true) this.#tableIme?.focus(cell);
       else this.#tableIme?.retarget(cell);
       // One second frame observes sticky-header and virtual-row corrections
       // without allowing an old request to override a newer selection.
-      if (attempt === 0) this.#scheduleTableReveal(view, false, 1);
+      if (attempt === 0) this.#scheduleTableReveal(view, { attempt: 1, center });
     };
     const requestFrame = view.dom.ownerDocument.defaultView?.requestAnimationFrame;
     if (requestFrame === undefined) {

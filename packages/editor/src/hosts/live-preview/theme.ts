@@ -15,6 +15,9 @@ export const livePreviewTheme = EditorView.baseTheme({
     width: "100%",
     minWidth: "0",
   },
+  ".jot-live-preview-widget--plugin-block[data-jot-plugin-state=loading]": {
+    height: "var(--jot-live-preview-deferred-height, auto)",
+  },
   // Code remains native editable lines, but long lines scroll inside their
   // common block instead of widening and moving the entire document.
   ".cm-content.jot-live-preview-content .jot-live-preview-code-scroll": {

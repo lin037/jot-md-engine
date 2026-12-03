@@ -92,6 +92,15 @@ export function stringsAttribute(node: RenderNode, name: string): readonly strin
   return value?.type === "strings" ? value.value : [];
 }
 
+export function resolveImageSource(
+  destination: string | undefined, resolver?: DomRenderContext["resolveImageSrc"],
+): string | undefined {
+  if (destination === undefined) return undefined;
+  const src = resolver === undefined ? destination : resolver(destination);
+  if (!src) return undefined;
+  return resolver !== undefined && /^(?:file|asset):\/\//iu.test(src) ? src : sanitizeUrl(src, true);
+}
+
 export function sanitizeUrl(value: string, image = false): string | undefined {
   const trimmed = value.trim();
   if (trimmed.length === 0) return undefined;
@@ -411,10 +420,7 @@ export class RenderNodeTranslator {
   ): void {
     const image = element as HTMLImageElement;
     const destination = stringAttribute(node, "destination");
-    const src = destination === undefined || context.resolveImageSrc === undefined
-      ? destination : context.resolveImageSrc(destination);
-    const localResource = context.resolveImageSrc !== undefined && src && /^(?:file|asset):\/\//iu.test(src);
-    const safe = localResource ? src : src ? sanitizeUrl(src, true) : undefined;
+    const safe = resolveImageSource(destination, context.resolveImageSrc);
     const metadata = context.resolveImageMetadata?.(destination ?? "") ??
       cachedImageMetadata(context.document, destination ?? "");
     // Reserve geometry before setting src. Reusing a mounted image must not

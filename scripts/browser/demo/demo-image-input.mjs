@@ -61,18 +61,21 @@ export async function checkDemoImageInput(c, click, profile) {
     }
     const alt = method === 'paste' ? 'screenshot.png' : method === 'file' ? 'local image.png' : '选中';
     const selector = visible + '[alt="' + alt + '"]';
-    await waitForEvaluation(c,`document.querySelector(${JSON.stringify(selector)})?.naturalWidth > 0`,15000);
+    await waitForEvaluation(c,`(() => {
+      const image=document.querySelector(${JSON.stringify(selector)});
+      return image?.naturalWidth>0 && image.classList.contains('jot-live-preview-widget--source-companion');
+    })()`,15000);
     const state = await c.evaluate(`(() => {
       const img=document.querySelector(${JSON.stringify(selector)});
       const {head,empty}=imageView.state.selection.main, caret=imageView.coordsAtPos(head);
-      const r=img.getBoundingClientRect();
-      return {source:imageView.state.doc.toString(),head,empty,focused:imageView.hasFocus,
+      const source=imageView.state.doc.toString();
+      return {source,head,empty,focused:imageView.hasFocus,
         width:img.naturalWidth,decoded:img.complete,src:img.getAttribute('src'),
-        afterImage:caret.left >= r.right-1 || caret.top >= r.bottom-1};
+        editing:caret!==null && img.closest('.cm-line')?.textContent.includes(source)};
     })()`);
     assert(state.source.startsWith('左🙂!['+alt+'](') && state.source.endsWith(')右'), method);
     assert.equal(state.head,state.source.length-1,method+' caret follows Markdown');
-    assert(state.empty && state.focused && state.decoded && state.afterImage, method+' '+JSON.stringify(state));
+    assert(state.empty && state.focused && state.decoded && state.editing, method+' '+JSON.stringify(state));
     if (method !== 'address') {
       assert.equal(state.width,32);
       assert(state.src.startsWith('blob:') && state.source.includes('./images/'));

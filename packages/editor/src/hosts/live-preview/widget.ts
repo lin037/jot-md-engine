@@ -159,6 +159,10 @@ export class LivePreviewWidget extends WidgetType {
       element.dataset["jotLiveInPlaceId"] = this.#descriptor.node.id;
       this.#reserveDeferredExtent(element);
     }
+    if (this.#descriptor.kind === "plugin-block") {
+      const height = measuredLivePreviewHeight(this.#runtime, this.#descriptor.node);
+      if (height !== undefined) element.style.setProperty("--jot-live-preview-deferred-height", `${height}px`);
+    }
     element.classList.add(
       "jot-live-preview-widget",
       `jot-live-preview-widget--${this.#descriptor.kind}`,
@@ -356,7 +360,9 @@ export class LivePreviewWidget extends WidgetType {
       const previous = measuredHeights.get(element) ?? -1;
       if (height <= 0) return;
       measuredHeights.set(element, height);
-      rememberRenderedHeight(current.#runtime, current.#descriptor.node, height);
+      if (current.#descriptor.kind !== "plugin-block" || element.dataset["jotPluginState"] === "ready") {
+        rememberRenderedHeight(current.#runtime, current.#descriptor.node, height);
+      }
       if (current.#descriptor.inPlaceUpdate === true) {
         const heights = inPlaceMeasuredHeights.get(current.#runtime) ?? new Map<string, number>();
         heights.set(inPlaceGeometryKey(current.#descriptor), height);
