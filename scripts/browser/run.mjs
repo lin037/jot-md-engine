@@ -19,6 +19,7 @@ const suites = {
   ],
   layout: [
     ["layout/editor-structural-stability-browser.mjs"],
+    ["layout/editor-scroll-continuity-browser.mjs"],
     ["layout/editor-scrollbar-browser.mjs"],
     ["layout/editor-metric-guard-browser.mjs"],
     ["layout/editor-boundary-audit-browser.mjs"],

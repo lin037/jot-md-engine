@@ -600,6 +600,15 @@ fn attributes(
     node: &SyntaxNode,
 ) -> Vec<RenderAttribute> {
     let mut result = Vec::new();
+    if matches!(
+        node.kind,
+        NodeKind::FencedCode { .. } | NodeKind::MathBlock { .. }
+    ) {
+        let quote_depth = enclosing_quote_depth(syntax, node);
+        if quote_depth > 0 {
+            number(&mut result, "quoteDepth", quote_depth);
+        }
+    }
     match &node.kind {
         NodeKind::TaskMarker { checked } => boolean(&mut result, "checked", *checked),
         NodeKind::Heading { level } => number(&mut result, "level", u32::from(*level)),
@@ -628,10 +637,6 @@ fn attributes(
         } => {
             if let Some(language) = language {
                 string(&mut result, "language", language);
-            }
-            let quote_depth = enclosing_quote_depth(syntax, node);
-            if quote_depth > 0 {
-                number(&mut result, "quoteDepth", quote_depth);
             }
             boolean(&mut result, "closed", *closed);
             range_attribute(&mut result, "openingRange", *opening_range);
@@ -683,13 +688,19 @@ fn attributes(
             );
             numbers(&mut result, "layoutNonEmptyCells", summary.non_empty_cells);
             numbers(&mut result, "layoutDemandWeights", summary.demand_weights);
+            numbers(&mut result, "layoutTypicalColumns", summary.typical_columns);
+            numbers(&mut result, "layoutWrapWeights", summary.wrap_weights);
         }
         NodeKind::TableRow { header } => boolean(&mut result, "header", *header),
         NodeKind::TableCell { alignment } => {
             string(&mut result, "alignment", table_alignment(alignment));
             let (display_columns, max_unbreakable_columns) =
                 table_cell_layout_hint(text, syntax, node);
-            number(&mut result, "displayColumns", display_columns);
+            number(
+                &mut result,
+                "displayColumns",
+                display_columns.min(COMFORT_COLUMNS),
+            );
             number(
                 &mut result,
                 "maxUnbreakableColumns",
@@ -747,8 +758,8 @@ fn attributes(
     result
 }
 
-/// Code plugins receive logical code, so retain the confirmed number of quote
-/// ancestors when the underlying content range crosses physical quote markers.
+/// Fenced content consumers need the confirmed quote depth when a physical
+/// source range crosses markers belonging to an enclosing quote.
 fn enclosing_quote_depth(syntax: &SyntaxSnapshot, target: &SyntaxNode) -> u32 {
     let mut current = syntax.root();
     let mut depth = 0_u32;
@@ -774,6 +785,10 @@ fn enclosing_quote_depth(syntax: &SyntaxSnapshot, target: &SyntaxNode) -> u32 {
     depth
 }
 
+const COMFORT_COLUMNS: u32 = 28;
+// Keep a bounded distribution on the worker. Only the percentile travels to the UI.
+const WIDTH_BUCKETS: [u32; 12] = [4, 8, 12, 16, 20, 24, COMFORT_COLUMNS, 48, 80, 128, 256, 512];
+
 /// 提供给 PreText 的有限字符级布局提示。这里故意不输出 CSS 像素或比例：字体、
 /// 主题和容器宽度属于前端；Rust 只复用已经解析好的 inline 叶子节点，给出有界的
 /// 显示列数和不可断 token 下限，避免前端再次解析 Markdown。
@@ -782,7 +797,7 @@ fn table_cell_layout_hint(
     syntax: &SyntaxSnapshot,
     node: &SyntaxNode,
 ) -> (u32, u32) {
-    const MAX_HINT_COLUMNS: u32 = 28;
+    const MAX_HINT_COLUMNS: u32 = WIDTH_BUCKETS[WIDTH_BUCKETS.len() - 1];
     const MAX_HINT_UTF16: u32 = 2048;
     if !node.children.is_empty() {
         return node
@@ -795,7 +810,7 @@ fn table_cell_layout_hint(
                 |(display, unbreakable), (next_display, next_unbreakable)| {
                     (
                         display.saturating_add(next_display).min(MAX_HINT_COLUMNS),
-                        unbreakable.max(next_unbreakable).min(MAX_HINT_COLUMNS),
+                        unbreakable.max(next_unbreakable).min(COMFORT_COLUMNS),
                     )
                 },
             );
@@ -830,7 +845,7 @@ fn table_cell_layout_hint(
         }
         let width = if wide_character(character) { 2 } else { 1 };
         display = display.saturating_add(width).min(MAX_HINT_COLUMNS);
-        run = run.saturating_add(width).min(MAX_HINT_COLUMNS);
+        run = run.saturating_add(width).min(COMFORT_COLUMNS);
         max_run = max_run.max(run).min(MAX_HINT_COLUMNS);
     }
     (display, max_run)
@@ -848,6 +863,8 @@ struct TableLayoutSummary {
     max_unbreakable_columns: Vec<u32>,
     non_empty_cells: Vec<u32>,
     demand_weights: Vec<u32>,
+    typical_columns: Vec<u32>,
+    wrap_weights: Vec<u32>,
 }
 
 fn table_layout_summary(
@@ -863,7 +880,11 @@ fn table_layout_summary(
         max_unbreakable_columns: vec![0; column_count],
         non_empty_cells: vec![0; column_count],
         demand_weights: vec![0; column_count],
+        typical_columns: vec![0; column_count],
+        wrap_weights: vec![0; column_count],
     };
+    let mut distribution = vec![[0_u32; WIDTH_BUCKETS.len()]; column_count];
+    let mut header = vec![0_u32; column_count];
 
     for row_id in &table.children {
         let Some(row) = syntax.node(*row_id) else {
@@ -874,6 +895,15 @@ fn table_layout_summary(
                 continue;
             };
             let (display, unbreakable) = table_cell_layout_hint(text, syntax, cell);
+            if display > 0 {
+                let bucket = WIDTH_BUCKETS.partition_point(|&end| end < display);
+                distribution[column][bucket.min(WIDTH_BUCKETS.len() - 1)] += 1;
+                summary.typical_columns[column] = summary.typical_columns[column].max(display);
+                if Some(row_id) == table.children.first() {
+                    header[column] = display.min(COMFORT_COLUMNS);
+                }
+            }
+            let display = display.min(COMFORT_COLUMNS);
             summary.total_display_columns[column] =
                 summary.total_display_columns[column].saturating_add(display);
             summary.max_display_columns[column] = summary.max_display_columns[column].max(display);
@@ -888,6 +918,33 @@ fn table_layout_summary(
         let count = summary.non_empty_cells[column];
         if count == 0 {
             continue;
+        }
+        // A very long cell has diminishing returns. Weight extra line length
+        // by its frequency, including rows outside the current viewport.
+        let mut pressure = 0.0;
+        for (limit, frequency) in WIDTH_BUCKETS.into_iter().zip(distribution[column]) {
+            let extra = limit
+                .min(summary.typical_columns[column])
+                .saturating_sub(COMFORT_COLUMNS);
+            pressure += f64::from(extra).sqrt() * f64::from(frequency);
+        }
+        summary.wrap_weights[column] =
+            (pressure * 100.0 / f64::from(summary.row_count)).round() as u32;
+        // For small tables keep short labels intact. For larger samples use
+        // the mean of the upper-middle ranks, so a single cell crossing the
+        // trim boundary cannot change the width of the entire column.
+        if count >= 10 {
+            let (start, end) = (count / 2, count - count / 10);
+            let mut rank = 0;
+            let mut sum = 0_u64;
+            for (limit, frequency) in WIDTH_BUCKETS.into_iter().zip(distribution[column]) {
+                let next = rank + frequency;
+                let included = next.min(end).saturating_sub(rank.max(start));
+                sum += u64::from(included) * u64::from(limit.min(summary.typical_columns[column]));
+                rank = next;
+            }
+            let typical = sum.div_ceil(u64::from(end - start)) as u32;
+            summary.typical_columns[column] = typical.max(header[column]);
         }
         // 4 个逻辑列是一个紧凑 cell 的基准。超出平均值的最大 cell 代表
         // 少数长内容带来的换行压力；平均值本身用于避免所有内容都偏长时

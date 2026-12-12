@@ -1,0 +1,269 @@
+{
+  "before": {
+    "timestamp": "2026-12-12T09:16:26.333Z",
+    "environment": {
+      "platform": "darwin",
+      "release": "25.1.0",
+      "arch": "arm64",
+      "cpu": "Apple M3",
+      "memoryBytes": 17179869184,
+      "node": "v24.11.1",
+      "viewport": {
+        "width": 1100,
+        "height": 850,
+        "deviceScaleFactor": 1,
+        "mobile": false
+      },
+      "vite": "8.2.1",
+      "wasmSha256": "341ef0d62051e1488bd8e6d0ccd86436380b6afbb89a610e63fc2465a3b03229",
+      "browser": "Chrome/158.0.8127.108"
+    },
+    "input": {
+      "bytes": 83600,
+      "utf16": 54800,
+      "sections": 200,
+      "sha256": "cecbde8369a2da54967fe60ad1d03755a667d2f24596243cc7a899457958f88e"
+    },
+    "warmups": 1,
+    "measurements": [
+      {
+        "tables": 200,
+        "layoutMs": 67.10000002384186,
+        "repeatMs": 6.800000011920929,
+        "resizeMs": 56.299999952316284
+      },
+      {
+        "tables": 200,
+        "layoutMs": 65.10000002384186,
+        "repeatMs": 4.5,
+        "resizeMs": 42.799999952316284
+      },
+      {
+        "tables": 200,
+        "layoutMs": 58.80000001192093,
+        "repeatMs": 5.799999952316284,
+        "resizeMs": 62.700000047683716
+      },
+      {
+        "tables": 200,
+        "layoutMs": 42.80000001192093,
+        "repeatMs": 4,
+        "resizeMs": 35.40000003576279
+      },
+      {
+        "tables": 200,
+        "layoutMs": 47.30000001192093,
+        "repeatMs": 4.400000035762787,
+        "resizeMs": 48.19999998807907
+      },
+      {
+        "tables": 200,
+        "layoutMs": 41,
+        "repeatMs": 3.399999976158142,
+        "resizeMs": 31
+      },
+      {
+        "tables": 200,
+        "layoutMs": 35.60000002384186,
+        "repeatMs": 5.899999976158142,
+        "resizeMs": 40.60000002384186
+      },
+      {
+        "tables": 200,
+        "layoutMs": 55.39999997615814,
+        "repeatMs": 4.399999976158142,
+        "resizeMs": 46.700000047683716
+      },
+      {
+        "tables": 200,
+        "layoutMs": 38.59999996423721,
+        "repeatMs": 3.199999988079071,
+        "resizeMs": 37.80000001192093
+      },
+      {
+        "tables": 200,
+        "layoutMs": 34.799999952316284,
+        "repeatMs": 3.200000047683716,
+        "resizeMs": 30.099999964237213
+      }
+    ]
+  },
+  "after": {
+    "timestamp": "2026-12-12T09:17:14.836Z",
+    "environment": {
+      "platform": "darwin",
+      "release": "25.1.0",
+      "arch": "arm64",
+      "cpu": "Apple M3",
+      "memoryBytes": 17179869184,
+      "node": "v24.11.1",
+      "viewport": {
+        "width": 1100,
+        "height": 850,
+        "deviceScaleFactor": 1,
+        "mobile": false
+      },
+      "vite": "8.2.1",
+      "wasmSha256": "341ef0d62051e1488bd8e6d0ccd86436380b6afbb89a610e63fc2465a3b03229",
+      "browser": "Chrome/158.0.8127.108"
+    },
+    "input": {
+      "bytes": 83600,
+      "utf16": 54800,
+      "sections": 200,
+      "sha256": "cecbde8369a2da54967fe60ad1d03755a667d2f24596243cc7a899457958f88e"
+    },
+    "warmups": 1,
+    "measurements": [
+      {
+        "tables": 200,
+        "layoutMs": 17.599999964237213,
+        "repeatMs": 1.4000000357627869,
+        "resizeMs": 10.599999964237213
+      },
+      {
+        "tables": 200,
+        "layoutMs": 22,
+        "repeatMs": 1.600000023841858,
+        "resizeMs": 14.699999988079071
+      },
+      {
+        "tables": 200,
+        "layoutMs": 25.30000001192093,
+        "repeatMs": 1.699999988079071,
+        "resizeMs": 15.100000023841858
+      },
+      {
+        "tables": 200,
+        "layoutMs": 32,
+        "repeatMs": 1.7000000476837158,
+        "resizeMs": 14.699999988079071
+      },
+      {
+        "tables": 200,
+        "layoutMs": 19.19999998807907,
+        "repeatMs": 1.5,
+        "resizeMs": 10.800000011920929
+      },
+      {
+        "tables": 200,
+        "layoutMs": 21.30000001192093,
+        "repeatMs": 1.199999988079071,
+        "resizeMs": 10.699999988079071
+      },
+      {
+        "tables": 200,
+        "layoutMs": 19,
+        "repeatMs": 1.5,
+        "resizeMs": 11.699999988079071
+      },
+      {
+        "tables": 200,
+        "layoutMs": 19.5,
+        "repeatMs": 1.5,
+        "resizeMs": 11.300000011920929
+      },
+      {
+        "tables": 200,
+        "layoutMs": 20,
+        "repeatMs": 1.5,
+        "resizeMs": 11
+      },
+      {
+        "tables": 200,
+        "layoutMs": 22.19999998807907,
+        "repeatMs": 1.5,
+        "resizeMs": 11.800000011920929
+      }
+    ]
+  },
+  "repeat": {
+    "timestamp": "2026-12-12T09:28:52.338Z",
+    "environment": {
+      "platform": "darwin",
+      "release": "25.1.0",
+      "arch": "arm64",
+      "cpu": "Apple M3",
+      "memoryBytes": 17179869184,
+      "node": "v24.11.1",
+      "viewport": {
+        "width": 1100,
+        "height": 850,
+        "deviceScaleFactor": 1,
+        "mobile": false
+      },
+      "vite": "8.2.1",
+      "wasmSha256": "341ef0d62051e1488bd8e6d0ccd86436380b6afbb89a610e63fc2465a3b03229",
+      "browser": "Chrome/158.0.8127.108"
+    },
+    "input": {
+      "bytes": 83600,
+      "utf16": 54800,
+      "sections": 200,
+      "sha256": "cecbde8369a2da54967fe60ad1d03755a667d2f24596243cc7a899457958f88e"
+    },
+    "warmups": 1,
+    "measurements": [
+      {
+        "tables": 200,
+        "layoutMs": 19,
+        "repeatMs": 1.300000011920929,
+        "resizeMs": 11.300000011920929
+      },
+      {
+        "tables": 200,
+        "layoutMs": 21.900000035762787,
+        "repeatMs": 1.5,
+        "resizeMs": 12.5
+      },
+      {
+        "tables": 200,
+        "layoutMs": 25.399999976158142,
+        "repeatMs": 2,
+        "resizeMs": 14
+      },
+      {
+        "tables": 200,
+        "layoutMs": 29.69999998807907,
+        "repeatMs": 1.600000023841858,
+        "resizeMs": 12.399999976158142
+      },
+      {
+        "tables": 200,
+        "layoutMs": 19.600000023841858,
+        "repeatMs": 1.5,
+        "resizeMs": 11.199999988079071
+      },
+      {
+        "tables": 200,
+        "layoutMs": 18.600000023841858,
+        "repeatMs": 1.199999988079071,
+        "resizeMs": 8.199999988079071
+      },
+      {
+        "tables": 200,
+        "layoutMs": 14.700000047683716,
+        "repeatMs": 1.0999999642372131,
+        "resizeMs": 8.5
+      },
+      {
+        "tables": 200,
+        "layoutMs": 24.69999998807907,
+        "repeatMs": 2,
+        "resizeMs": 15.399999976158142
+      },
+      {
+        "tables": 200,
+        "layoutMs": 19.19999998807907,
+        "repeatMs": 1.100000023841858,
+        "resizeMs": 9.599999964237213
+      },
+      {
+        "tables": 200,
+        "layoutMs": 16.80000001192093,
+        "repeatMs": 1.199999988079071,
+        "resizeMs": 9.5
+      }
+    ]
+  }
+}

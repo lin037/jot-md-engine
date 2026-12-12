@@ -7,6 +7,8 @@
 ## Module Responsibilities
 
 - `model.ts`: Converts Rust `RenderNode` structures into a stable table model.
+- `width-preferences.ts` validates sparse overrides and defines the optional host storage interface.
+- `column-sizing.ts` distributes space and shrinks wrapping prose before compact labels.
 - `layout.ts`: Resolves column widths, container fitting, pinned widths, and Rust content metrics.
 - `pretext.ts`: Bounded row sampling for off-screen table height estimation.
 - `source.ts`: Pure source-level cell and column transformations (with conservative fallbacks before projection loads).

@@ -153,12 +153,12 @@ try {
     assert.equal(await evaluate("probe.saved === undefined"), true, "saving waits for the pending edit");
     await evaluate("probe.open();delete probe.open");
     await wait("probe.ready&&probe.transactions.length===1");
-    await evaluate("probe.releaseTransactions()");
-    await wait(`probe.saved===${JSON.stringify(earlyExpected)}`, 60_000);
     const readyPending = await evaluate("loadState()");
     assert.equal(readyPending.readOnly, false);
     assert.equal(readyPending.analysis, "pending");
     assert.equal(readyPending.head, firstCaret + 3);
+    await evaluate("probe.releaseTransactions()");
+    await wait(`probe.saved===${JSON.stringify(earlyExpected)}`, 60_000);
     assert.equal(await evaluate('editor.executeCommand("history.undo")'), true);
     await wait(`editor.confirmedValue===${JSON.stringify(source)}`);
     assert.equal(await evaluate('editor.executeCommand("history.redo")'), true);
@@ -390,7 +390,10 @@ try {
       await jump("End Marker");
       await wait("!document.querySelector('img[alt=responsive]')");
       report.returnOutline = await jump("Jump Marker");
-      await wait("document.querySelector('img[alt=responsive]')?.complete===true");
+      await wait(`(() => {
+        const images = [...document.querySelectorAll("img[data-jot-html-image]")];
+        return images.length === 4 && images.every(image => image.complete);
+      })()`);
       await frames();
       report.returned = await read();
       assert.deepEqual(report.returned.images, report.after.images, "image geometry survives re-entry");

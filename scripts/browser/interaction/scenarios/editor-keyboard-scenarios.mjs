@@ -242,7 +242,7 @@ export async function runKeyboardScenarios({ c, load, settle, confirmed, key, sc
   await press('Escape');
   results.push({ case: 'keyboard-large-search-announcement', ...announcement });
 
-  for (const length of [32_767, 32_768]) {
+  for (const length of [32_767, 32_768, 98_304]) {
     const first = 'first needle\n', last = '\nlast needle';
     await fresh(first.padEnd(length - last.length, 'padding text\n') + last);
     const navigation = await c.evaluate(`(async()=>{
@@ -322,14 +322,26 @@ export async function runKeyboardScenarios({ c, load, settle, confirmed, key, sc
   await press('p', { modifier: editorMod, shift: true }); await settle();
   assert(await focused('.jot-command-dialog input[aria-label="搜索编辑命令"]'), 'Preview still exposes the keyboard command palette');
   await text('search.open'); await press('Enter'); await settle();
-  assert(await c.evaluate(`editor.mode==='live-preview' && !editor.inputPane.hidden`), 'search command reveals its required input surface');
-  assert(await focused('.cm-search input[name=search]'), 'search opened from Preview focuses its visible native field');
+  assert(await c.evaluate(`editor.mode==='preview' && editor.inputPane.hidden`), 'Find keeps the rendered Preview surface active');
+  assert(await focused('.jot-markdown-editor__preview-search input[name=search]'), 'the palette focuses the visible Preview search field');
+  const previewSelection = await c.evaluate(`view.state.selection.toJSON()`);
   await selectFieldText(); await text('target'); await press('Enter'); await settle();
-  const fromPreview = await matchBox('target');
+  const fromPreview = await c.evaluate(`(() => {
+    const range = [...(CSS.highlights.get('jot-preview-search-current') ?? [])][0];
+    const hit = range?.getBoundingClientRect(), pane = editor.surfacePane.getBoundingClientRect();
+    return { text:range?.toString(), visible:!!hit && hit.top>=pane.top-1 && hit.bottom<=pane.bottom+1 };
+  })()`);
+  assert.deepEqual(fromPreview, { text: 'target', visible: true });
+  assert.deepEqual(await c.evaluate(`view.state.selection.toJSON()`), previewSelection, 'Preview Find does not change the edit selection');
   await press('Escape'); await settle();
-  assert(await c.evaluate('view.hasFocus'), 'search opened from Preview returns to visible editor focus');
+  assert(await c.evaluate('document.activeElement === editor.surfacePane'), 'closing Find returns focus to Preview');
   results.push({ case: 'keyboard-preview-palette-search', match: fromPreview });
   await screenshot('keyboard-preview-palette-search');
+
+  await press('p', { modifier: editorMod, shift: true }); await settle();
+  await text('search.replace'); await press('Enter'); await settle();
+  assert(await c.evaluate(`editor.mode==='live-preview' && !editor.inputPane.hidden`), 'Replace still reveals the editable surface');
+  assert(await focused('.cm-search input[name=replace]'), 'Replace focuses the native replacement input');
 
   await fresh('shortcut settings keyboard text');
   await press('p', { modifier: editorMod, shift: true }); await settle();

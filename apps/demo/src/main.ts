@@ -1,7 +1,9 @@
+import { addFont, editorFont, systemFont } from "./fonts.js";
 import type { DocumentId } from "../../../packages/editor-protocol/src/index.js";
 import { MarkdownEditor, createHeadingFoldPlugin,
   type MarkdownEditorMode } from "../../../packages/editor/src/component/index.js";
 import { createLazyKaTeXRenderer } from "../../../packages/editor/src/components/math/lazy-katex.js";
+import type { TableWidthPreference } from "../../../packages/editor/src/components/table/public.js";
 import { displayShortcut } from "../../../packages/editor/src/component/shortcut-settings.js";
 import { createMermaidPlugin } from "../../../packages/editor/src/plugins/mermaid.js";
 import { createToolbarPlugin } from "../../../packages/editor/src/plugins/toolbar.js";
@@ -31,6 +33,7 @@ const dataset = document.querySelector<HTMLSelectElement>("#sample")!;
 const font = document.querySelector<HTMLSelectElement>("#font")!;
 const theme = document.querySelector<HTMLButtonElement>("#theme")!;
 const codeWrap = document.querySelector<HTMLSelectElement>("#code-wrap")!;
+const fontSize = document.querySelector<HTMLInputElement>("#font-size")!;
 const typewriter = document.querySelector<HTMLInputElement>("#typewriter")!;
 const mermaid = document.querySelector<HTMLInputElement>("#mermaid")!;
 const headingFold = document.querySelector<HTMLInputElement>("#heading-fold")!;
@@ -39,14 +42,12 @@ const load = document.querySelector<HTMLButtonElement>("#load")!;
 const insert = document.querySelector<HTMLButtonElement>("#insert")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const shortcutsButton = document.querySelector<HTMLButtonElement>("#open-shortcuts")!;
-const fonts = {
-  sans: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
-  serif: 'Georgia, "Songti SC", STSong, "Noto Serif CJK SC", SimSun, serif',
-  mono: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
-} as const;
 let textPending = false;
 // The demo document lives for this page session. Keep binary data out of the Markdown.
 const imageUrls = new Map<string, string>();
+// Source mode has no grid of its own. Retain committed choices across view changes.
+const manualTables = new Map<string, { preference: TableWidthPreference; widths: readonly number[] }>();
+const desktopLink = document.querySelector<HTMLAnchorElement>(".desktop-link")!;
 const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 const editor = new MarkdownEditor({
   root,
@@ -87,6 +88,7 @@ const editor = new MarkdownEditor({
     createHeadingFoldPlugin(),
     createToolbarPlugin({ enabled: editorToolbar.checked }),
   ],
+  observability: { detail: "summary" },
   session: {
     endpoint: worker,
     documentId: "demo" as DocumentId,
@@ -108,7 +110,26 @@ const editor = new MarkdownEditor({
       updateStatus();
     },
   },
-  surface: { renderMath: createLazyKaTeXRenderer(), table: { mode: "adaptive" } },
+  surface: {
+    renderMath: createLazyKaTeXRenderer(),
+    table: {
+      mode: "adaptive",
+      widthStorage: {
+        load: id => manualTables.get(id)?.preference,
+        save(id, preference) {
+          const snapshot = editor.tableLayout(id);
+          if (preference && snapshot) manualTables.set(id, { preference, widths: snapshot.widths });
+          else manualTables.delete(id);
+        },
+      },
+      onLayoutChange() {
+        // A long printed table is not virtualized. Keep its reflow out of the drag loop.
+        if (!refreshExport) return;
+        clearTimeout(widthTimer);
+        widthTimer = window.setTimeout(() => refreshExport?.(), 120);
+      },
+    },
+  },
   theme: {
     colors: {
       background: "var(--paper)", text: "var(--ink)", muted: "var(--muted)",
@@ -118,8 +139,8 @@ const editor = new MarkdownEditor({
       selection: "var(--selection)",
     },
     layout: {
-      fontFamily: fonts.sans,
-      fontSize: 17,
+      fontFamily: systemFont,
+      fontSize: fontSize.valueAsNumber,
       metrics: {
         tableToolbarHeight: 32,
       },
@@ -141,9 +162,9 @@ const commandsButton = document.querySelector<HTMLButtonElement>("#open-commands
 const exportButton = document.querySelector<HTMLButtonElement>("#open-export")!;
 const exportPanel = document.querySelector<HTMLElement>("#export-panel")!;
 const documentSize = document.querySelector("#document-size")!;
-const fontSize = document.querySelector<HTMLInputElement>("#font-size")!;
 let panel: "style" | "performance" | "outline" | "export" | undefined;
 let exportJob: AbortController | undefined;
+let widthTimer: number | undefined;
 let refreshExport: (() => void) | undefined;
 let outline: { dispose(): void } | undefined;
 let editorOpened = false;
@@ -168,6 +189,8 @@ function syncDemoLocale(): void {
   const resolved = resolveDemoLocale(editor.i18n.locale);
   const messages = demoMessages(resolved);
   applyDemoDomTranslations(messages, resolved);
+  const home = location.pathname.startsWith("/jot-md-engine/") ? "../jotiva/" : "https://lin037.github.io/jotiva/";
+  desktopLink.href = home + (resolved.startsWith("zh") ? "" : "en/");
   syncThemeButtonLabel();
   syncInspectorTitle();
   if (status.dataset["errorKey"] === "sampleLoadError") {
@@ -183,8 +206,21 @@ function syncDemoLocale(): void {
 const stopDemoLocale = editor.i18n.subscribe(syncDemoLocale);
 syncDemoLocale();
 
+// Export uses a separate Worker whose node IDs belong to a different session.
+function readTableWidths(start: number) {
+  const { blocks } = editor.session.adapter;
+  // Block ends are inclusive for cursor lookup. Probe just inside the table.
+  const index = blocks.blockAt(start + 1);
+  const block = index === undefined ? undefined : blocks.blocks[index];
+  if (block?.kind !== "table" || block.sourceRange.from !== start || textPending) return;
+  const snapshot = editor.tableLayout(block.id);
+  if (snapshot?.pinnedColumns.length) return snapshot.widths;
+  return manualTables.get(block.id)?.widths ?? snapshot?.widths;
+}
+
 function showPanel(next: typeof panel): void {
   const wasHidden = inspector.hidden;
+  clearTimeout(widthTimer);
   exportJob?.abort();
   exportJob = undefined;
   refreshExport = undefined;
@@ -213,7 +249,7 @@ function showPanel(next: typeof panel): void {
     const exportStatus = exportPanel.querySelector<HTMLOutputElement>("#export-status")!;
     exportStatus.value = currentMessages().exportReading;
     void import("./export-preview.js").then(({ startExport }) => {
-      if (!signal.aborted) refreshExport = startExport(() => editor.value, imageUrls, signal, editor.i18n);
+      if (!signal.aborted) refreshExport = startExport(() => editor.value, imageUrls, signal, readTableWidths, editor.i18n);
     }).catch((error: unknown) => {
       if (!signal.aborted) {
         exportStatus.value = currentMessages().exportStartFailed;
@@ -299,14 +335,30 @@ mode.addEventListener("change", () => {
 let fontRequest = 0;
 let fontTask = Promise.resolve();
 font.addEventListener("change", () => {
-  const family = fonts[font.value as keyof typeof fonts];
-  if (family === undefined) return;
+  const selected = font.value;
   const request = ++fontRequest;
   fontTask = fontTask.catch(() => {}).then(async () => {
+    const family = await editorFont(selected);
     if (request === fontRequest) await editor.setLayoutStyle({ fontFamily: family });
   });
   void fontTask.catch(reportError);
 });
+const fontFile = document.querySelector<HTMLInputElement>("#font-file")!;
+const importFont = document.querySelector<HTMLButtonElement>("#import-font")!;
+importFont.onclick = () => fontFile.click();
+fontFile.onchange = async () => {
+  const file = fontFile.files?.[0];
+  if (!file) return;
+  importFont.disabled = true;
+  try {
+    await addFont(file, font, document.querySelector<HTMLSelectElement>('#export-settings [name="font"]')!);
+  } catch {
+    reportError(new Error(demoMessages(document.documentElement.lang).fontFailed));
+  } finally {
+    importFont.disabled = false;
+    fontFile.value = "";
+  }
+};
 fontSize.addEventListener("change", () => {
   const size = fontSize.valueAsNumber;
   if (!fontSize.checkValidity() || !Number.isFinite(size)) return;
@@ -353,8 +405,18 @@ function selectedSample(): Promise<string> | string {
     return response.text();
   });
 }
+let loadRequest = 0;
 load.addEventListener("click", async () => {
-  try { clearError(); editor.setValue(await selectedSample()); } catch (error) { reportError(error); }
+  const request = ++loadRequest;
+  try {
+    clearError();
+    const source = await selectedSample();
+    if (request !== loadRequest) return;
+    manualTables.clear();
+    editor.setValue(source);
+  } catch (error) {
+    if (request === loadRequest) reportError(error);
+  }
 });
 insert.addEventListener("click", async () => {
   try {
@@ -370,6 +432,7 @@ insert.addEventListener("click", async () => {
   } catch (error) { reportError(error); }
 });
 window.addEventListener("beforeunload", () => {
+  clearTimeout(widthTimer);
   exportJob?.abort();
   outline?.dispose();
   disposeShortcuts();

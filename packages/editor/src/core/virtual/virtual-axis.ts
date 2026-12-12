@@ -150,6 +150,12 @@ export class VirtualAxis {
     }
   }
 
+  /** Keep the current coordinates as estimates until the items can be measured again. */
+  invalidateMeasurements(): void {
+    for (const index of this.#measuredIndices) this.#measured[index] = 0;
+    this.#measuredIndices.clear();
+  }
+
   offsetAt(index: number): number {
     if (!Number.isSafeInteger(index) || index < 0 || index > this.count) {
       throw new RangeError("virtual offset index is outside the axis");

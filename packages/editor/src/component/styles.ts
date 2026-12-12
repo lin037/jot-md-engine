@@ -1,3 +1,5 @@
+import { EDITOR_MOTION_CSS } from "./motion.js";
+
 export const MARKDOWN_EDITOR_CSS = `
 .jot-markdown-editor {
   position: relative;
@@ -17,6 +19,13 @@ export const MARKDOWN_EDITOR_CSS = `
 .jot-markdown-editor--with-toolbar {
   grid-template-rows: auto minmax(0, 1fr);
 }
+.jot-markdown-editor:has(> .jot-markdown-editor__preview-search:not(:empty)) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.jot-markdown-editor--with-toolbar:has(> .jot-markdown-editor__preview-search:not(:empty)) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.jot-markdown-editor__preview-search:empty { display: none; }
 .jot-editor-toolbar {
   position: relative;
   grid-column: 1 / -1;
@@ -246,7 +255,6 @@ export const MARKDOWN_EDITOR_CSS = `
   background:rgb(22 24 29 / 60%);
   color:#f7f8fa;
   cursor:pointer;
-  transition:background-color .16s ease;
 }
 .jot-image-preview-trigger {position:absolute;z-index:3;background:rgb(22 24 29 / 46%);border-radius:6px}
 .jot-image-preview-trigger svg,.jot-image-preview button svg {width:55%;height:55%;pointer-events:none}
@@ -351,7 +359,7 @@ export const MARKDOWN_EDITOR_CSS = `
 .jot-editor-content.jot-heading-fold-enabled .jot-pretext-block--heading{overflow:visible;contain:layout}
 .jot-editor-content [data-jot-kind="heading"] > .jot-heading-fold-button,.jot-pretext-block--heading > .jot-heading-fold-button{position:absolute;inset-inline-start:calc(-1 * var(--jot-heading-fold-button-size,20px));top:0}
 .jot-heading-fold-placeholder{color:inherit;opacity:.65;cursor:pointer;white-space:nowrap}
-`;
+${EDITOR_MOTION_CSS}`;
 
 const installed = new WeakSet<Document>();
 

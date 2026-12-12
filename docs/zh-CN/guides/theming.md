@@ -136,6 +136,18 @@ await editor.setLayoutStyle({
 - **编辑工具栏**（`.jot-editor-toolbar`）：`--jot-toolbar-background`、`--jot-toolbar-text`、`--jot-toolbar-accent`、`--jot-toolbar-gap`、`--jot-toolbar-padding`、`--jot-toolbar-button-size`、`--jot-toolbar-button-radius`、`--jot-toolbar-icon-size`。
 - **标题折叠按钮**（`.jot-heading-fold-button`）：`--jot-heading-fold-gutter-width`、`--jot-heading-fold-button-size`、`--jot-heading-fold-color`、`--jot-heading-fold-hover-background`、`--jot-heading-fold-focus-color`、`--jot-heading-fold-offset`、`--jot-heading-fold-opacity`。
 
+### 动效
+
+在挂载容器或父元素上设置以下变量。工具栏和图片按钮的背景过渡默认持续 `80ms`，工具栏弹层和状态提示默认淡入 `100ms`，缓动函数默认为 `ease-out`。将时长设为 `0ms` 可关闭相应动效。系统开启“减少动态效果”后，编辑器会关闭这些动效。
+
+```css
+.my-editor {
+  --jot-motion-control: 60ms;
+  --jot-motion-popup: 0ms;
+  --jot-motion-easing: linear;
+}
+```
+
 ## 可用选择器与几何约束
 
 | 用途 | CSS 选择器 |

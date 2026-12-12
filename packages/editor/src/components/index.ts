@@ -24,6 +24,8 @@ export {
   type ComponentPreviewAdapter,
   type ComponentPreviewHost,
   type ComponentPreviewInstance,
+  type ComponentStaticAdapter,
+  type ComponentStaticContext,
   type MarkdownComponentCapability,
   type MarkdownComponentDefinition,
   type MarkdownComponentModel,

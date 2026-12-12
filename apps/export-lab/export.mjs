@@ -1,3 +1,4 @@
+import papers from "./papers.json" with { type: "json" };
 import { execFile, spawn } from "node:child_process";
 import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import { connectCdp, findChrome, stopProcess, waitForChromePage, waitForEvaluati
 const execute = promisify(execFile);
 const directory = dirname(fileURLToPath(import.meta.url));
 const repository = resolve(directory, "../..");
-const papers = { A4: [210, 297], A5: [148, 210], Letter: [215.9, 279.4] };
 const mime = new Map([[".svg", "svg+xml"], [".png", "png"], [".jpg", "jpeg"], [".jpeg", "jpeg"],
   [".webp", "webp"]]);
 
@@ -198,7 +198,7 @@ try {
 function settings(input) {
   const paper = input.paper ?? "A4";
   const size = typeof paper === "string" && Object.hasOwn(papers, paper) ? papers[paper] : paper;
-  if (!Array.isArray(size) || size.length !== 2) throw new Error("paper must be A4, A5, Letter or [widthMm, heightMm]");
+  if (!Array.isArray(size) || size.length !== 2) throw new Error(`paper must be ${Object.keys(papers).join(", ")} or [widthMm, heightMm]`);
   const number = (value, min, max, name) => {
     if (!Number.isFinite(value) || value < min || value > max) throw new Error(`Invalid ${name}: expected ${min}–${max}`);
     return value;

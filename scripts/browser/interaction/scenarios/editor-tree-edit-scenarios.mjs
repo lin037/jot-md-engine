@@ -274,6 +274,12 @@ export async function runTreeEditScenarios({c,load,settle,confirmed,key,screensh
   if(runCase('table-selected-ime')) {
     const source='intro\n\n| Item | Status |\n| --- | --- |\n| xxALFAyy | stable |\n\nTAIL_ANCHOR';
     const selectionFrom=source.indexOf('ALFA');
+    const checkHighlight=async expected=>{
+      const painted=await c.evaluate(`[...CSS.highlights.get('jot-preview-selection')??[]]
+        .filter(range=>range.getBoundingClientRect().width>0)
+        .map(range=>range.toString())`);
+      assert.deepEqual([...new Set(painted)],[expected],'the table input keeps the exact selected text highlighted');
+    };
     const selected=async()=>{
       const [start,end]=await c.evaluate(`(()=>{
         const cell=view.contentDOM.querySelector('.jot-table-grid-body .jot-table-cell');
@@ -295,6 +301,7 @@ export async function runTreeEditScenarios({c,load,settle,confirmed,key,screensh
     };
     await load(source);
     await selected();
+    await checkHighlight('ALFA');
     const before=await snapshot();
     await c.evaluate(`(()=>{
       window.selectedTable=view.contentDOM.querySelector('.jot-table');
@@ -343,10 +350,12 @@ export async function runTreeEditScenarios({c,load,settle,confirmed,key,screensh
     await type('BETA');
     await verify(source.replace('ALFA','BETA'),'plain typing replaces only the selected cell text');
     for (let character=0;character<4;character+=1) await press('ArrowLeft',8);
+    await settle();
     const keyboardSelection=await snapshot();
     assert.deepEqual([keyboardSelection.selection.from,keyboardSelection.selection.to],[selectionFrom,selectionFrom+4],
       'Shift+Left selects characters inside the current cell');
     assert(keyboardSelection.focus.includes('jot-live-preview-table-ime'),'keyboard selection keeps mapped input focus');
+    await checkHighlight('BETA');
     await type('ALFA');
     await verify(source,'keyboard selection replacement preserves the table');
     results.push({case:'tree-edit-table-selected-ime',before,during,committed});

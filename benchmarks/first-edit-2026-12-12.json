@@ -1,0 +1,140 @@
+{
+  "suite": "jot-browser-v1",
+  "generatedAt": "2026-12-12T09:28:59.448Z",
+  "environment": {
+    "platform": "darwin",
+    "release": "25.1.0",
+    "arch": "arm64",
+    "cpu": "Apple M3",
+    "memoryBytes": 17179869184,
+    "node": "v24.11.1",
+    "viewport": {
+      "width": 1100,
+      "height": 850,
+      "deviceScaleFactor": 1,
+      "mobile": false
+    },
+    "vite": "8.2.1",
+    "wasmSha256": "341ef0d62051e1488bd8e6d0ccd86436380b6afbb89a610e63fc2465a3b03229",
+    "browser": "Chrome/158.0.8127.108"
+  },
+  "input": {
+    "requestedBytes": 1048576,
+    "bytes": 1048985,
+    "utf16": 785645,
+    "sections": 1463,
+    "sha256": "d8e0dfadf3e4eb84585153c7e72895450ede3618506b98f09d46ef486b562f1f"
+  },
+  "samples": 5,
+  "warmupsPerScenario": 1,
+  "scenarios": [
+    {
+      "name": "first-edit",
+      "measurements": [
+        {
+          "visibleMs": 20.600000023841858,
+          "openReadyMs": 77.89999997615814,
+          "firstAttemptMs": 33.10000002384186,
+          "firstInputMs": 42.39999997615814,
+          "inputVisibleMs": 59,
+          "saveReadyMs": 111.80000001192093,
+          "savedMs": 138.60000002384186,
+          "firstAttemptDropped": 0,
+          "mountedLines": 39
+        },
+        {
+          "visibleMs": 17.900000035762787,
+          "openReadyMs": 71.10000002384186,
+          "firstAttemptMs": 31.600000023841858,
+          "firstInputMs": 38.80000001192093,
+          "inputVisibleMs": 50.10000002384186,
+          "saveReadyMs": 104.5,
+          "savedMs": 128.10000002384186,
+          "firstAttemptDropped": 0,
+          "mountedLines": 39
+        },
+        {
+          "visibleMs": 17.700000047683716,
+          "openReadyMs": 60.200000047683716,
+          "firstAttemptMs": 32.5,
+          "firstInputMs": 39.5,
+          "inputVisibleMs": 49.90000003576279,
+          "saveReadyMs": 92.5,
+          "savedMs": 126.90000003576279,
+          "firstAttemptDropped": 0,
+          "mountedLines": 39
+        },
+        {
+          "visibleMs": 15.800000011920929,
+          "openReadyMs": 68.30000001192093,
+          "firstAttemptMs": 19.399999976158142,
+          "firstInputMs": 27.80000001192093,
+          "inputVisibleMs": 37.39999997615814,
+          "saveReadyMs": 115.30000001192093,
+          "savedMs": 147.89999997615814,
+          "firstAttemptDropped": 0,
+          "mountedLines": 39
+        },
+        {
+          "visibleMs": 24,
+          "openReadyMs": 100.09999996423721,
+          "firstAttemptMs": 28.299999952316284,
+          "firstInputMs": 40,
+          "inputVisibleMs": 52.5,
+          "saveReadyMs": 157,
+          "savedMs": 274.69999998807907,
+          "firstAttemptDropped": 0,
+          "mountedLines": 39
+        }
+      ],
+      "summary": {
+        "visibleMs": {
+          "median": 17.900000035762787,
+          "p95": 24,
+          "max": 24
+        },
+        "openReadyMs": {
+          "median": 71.10000002384186,
+          "p95": 100.09999996423721,
+          "max": 100.09999996423721
+        },
+        "firstAttemptMs": {
+          "median": 31.600000023841858,
+          "p95": 33.10000002384186,
+          "max": 33.10000002384186
+        },
+        "firstInputMs": {
+          "median": 39.5,
+          "p95": 42.39999997615814,
+          "max": 42.39999997615814
+        },
+        "inputVisibleMs": {
+          "median": 50.10000002384186,
+          "p95": 59,
+          "max": 59
+        },
+        "saveReadyMs": {
+          "median": 111.80000001192093,
+          "p95": 157,
+          "max": 157
+        },
+        "savedMs": {
+          "median": 138.60000002384186,
+          "p95": 274.69999998807907,
+          "max": 274.69999998807907
+        },
+        "firstAttemptDropped": {
+          "median": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "mountedLines": {
+          "median": 39,
+          "p95": 39,
+          "max": 39
+        }
+      }
+    }
+  ],
+  "status": "pass"
+}

@@ -16,7 +16,7 @@ import {
   scheduleIncrementalSearch,
   selectionMatchesSearchQuery,
 } from "../../src/hosts/shared/search-engine.js";
-import { replaceAll as nativeReplaceAll, SearchQuery, setSearchQuery } from "@codemirror/search";
+import { findNext as nativeFindNext, findPrevious as nativeFindPrevious, replaceAll as nativeReplaceAll, SearchQuery, setSearchQuery } from "@codemirror/search";
 import type { EditorView } from "@codemirror/view";
 import { executeSourceAction, sourceSearch, updateSourceSearch } from "../../src/hosts/source/search.js";
 
@@ -245,7 +245,7 @@ function awaitIncrementalSearch(
 function navigateSearch(
   initial: EditorState,
   query: SearchQuery,
-  action: "search.next" | "search.previous",
+  action: "search.next" | "search.previous" | ((view: EditorView) => boolean),
   caret = 0,
 ) {
   let state = initial.update({ selection: EditorSelection.cursor(caret), effects: setSearchQuery.of(query) }).state;
@@ -254,7 +254,7 @@ function navigateSearch(
     dispatch(spec: TransactionSpec) { state = state.update(spec).state; },
     plugin() { return null; },
   } as unknown as EditorView;
-  return executeSourceAction(view, action) ? state.selection.main : undefined;
+  return (typeof action === "function" ? action(view) : executeSourceAction(view, action)) ? state.selection.main : undefined;
 }
 
 async function search_engine_matches_unicode_boundaries_and_prunes_misses(): Promise<void> {
@@ -265,6 +265,18 @@ async function search_engine_matches_unicode_boundaries_and_prunes_misses(): Pro
     filler.slice(seamIndex) +
     "末行needle";
   const state = EditorState.create({ doc: source, extensions: sourceSearch() });
+
+  for (const search of ["target_seam", "😀", "普通中文", "ff", "aa", "末行needle", "absent"]) {
+    for (const origin of [0, seamIndex - 5, seamIndex + 7, 65_536, source.length]) {
+      for (const [action, native] of [["search.next", nativeFindNext], ["search.previous", nativeFindPrevious]] as const) {
+        const query = new SearchQuery({ search });
+        const expected = navigateSearch(state, query, native, origin);
+        const actual = navigateSearch(state, query, action, origin);
+        equal(actual?.from, expected?.from);
+        equal(actual?.to, expected?.to);
+      }
+    }
+  }
 
   // 跨 65536 分块边界、NFKD 连字 ﬀ、希腊词尾西格玛与组合字符都与 SearchCursor 完全一致。
   for (const config of [

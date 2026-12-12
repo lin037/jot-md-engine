@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -11,10 +12,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const output = resolve(root, "dist/release");
+const [candidateDirectory] = process.argv.slice(2);
+const output = candidateDirectory === undefined ? resolve(root, "dist/release") : resolve(candidateDirectory);
 const cache = resolve(root, ".tmp/npm-cache");
-rmSync(output, { recursive: true, force: true });
+if (candidateDirectory === undefined) rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
+if (readdirSync(output).length > 0) throw new Error(`Package output must be empty: ${output}`);
 mkdirSync(cache, { recursive: true });
 
 run("pnpm", ["run", "build:editor"]);

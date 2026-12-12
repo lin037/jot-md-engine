@@ -6,6 +6,9 @@ import type {
 import type { AdapterEffect } from "../../adapter/document-adapter.js";
 import type { EditorDocumentSession } from "../../adapter/session.js";
 import { installEditorSurfaceStyles } from "./styles.js";
+import { paintPreviewSearchMatch, previewSearchTarget } from "./search-match.js";
+import { readDomSourceRange } from "../../components/common/dom-position.js";
+import type { SearchMatchRange } from "../shared/search-engine.js";
 import {
   PreTextProjectionFilter,
   type PreTextProjectionContext,
@@ -30,6 +33,11 @@ import {
 } from "../../components/table/layout.js";
 import {
   DomVirtualList,
+  isAtScrollEnd,
+  scrollElementToEnd,
+  setLayoutScrollTop,
+  takeLayoutScroll,
+  virtualSourceNavigation,
   type VirtualCommitMetrics,
 } from "../../core/virtual/dom-virtual-list.js";
 import {
@@ -45,7 +53,6 @@ import { RenderRuntime } from "../../render/runtime/dom-runtime.js";
 import {
   cssPixels,
   domDepth,
-  isAtScrollEnd,
   mapOffsetThroughEdits,
   monotonicNow,
   nextLayoutFrame,
@@ -55,7 +62,6 @@ import {
   replacesMostDocument,
   resolveSurfaceImageMetadata,
   safeUtf16SliceEnd,
-  scrollElementToEnd,
   isRevisionMismatch,
   tolerateStaleProjection,
 } from "../../components/common/render-utils.js";
@@ -160,6 +166,9 @@ export class EditorSurface {
   #options: EditorSurfaceOptions;
   #layoutEpoch = 0;
   readonly #content: HTMLElement;
+  #searchMatch: SearchMatchRange | undefined;
+  #searchPaint: { readonly element: HTMLElement; readonly range: Range | undefined; readonly clear: () => void } | undefined;
+  #searchObserver: MutationObserver | undefined;
   #metrics: PreTextStyleMetrics;
   readonly #runtime: RenderRuntime;
   readonly #pretextFilter: PreTextProjectionFilter;
@@ -185,8 +194,11 @@ export class EditorSurface {
   #projectionRefreshEndGeneration = 0;
   readonly #rootProjectionOwner = Symbol("preview-root-window");
   #scrollGeneration = 0;
-  readonly #onScroll = () => {
+  readonly #onUserScroll = () => {
     this.#scrollGeneration += 1;
+  };
+  readonly #onScroll = () => {
+    if (!takeLayoutScroll(this.#options.root)) this.#onUserScroll();
   };
   #commitReason: EditorSurfaceCommitReason | undefined;
   #filteredItems = 0;
@@ -213,7 +225,7 @@ export class EditorSurface {
         scrollElement: options.root,
         contentElement: this.#content,
         installStyles: options.installStyles !== false,
-        onUserScroll: this.#onScroll,
+        onUserScroll: this.#onUserScroll,
       })
       : undefined;
     this.#directScrollbar?.setEnabled(this.#active);
@@ -279,6 +291,11 @@ export class EditorSurface {
 
   applyScrollAnchor(anchor: EditorSurfaceScrollAnchor): void {
     this.#assertLive();
+    this.#onUserScroll();
+    this.#restoreAnchor(anchor);
+  }
+
+  #restoreAnchor(anchor: EditorSurfaceScrollAnchor): void {
     const list = this.#rootList;
     if (list === undefined || list.axis.count === 0) return;
     const indexIsUsable = Number.isSafeInteger(anchor.blockIndex) &&
@@ -295,8 +312,95 @@ export class EditorSurface {
       list.axis.sizeAt(blockIndex) * progress;
     const contentTop = this.#contentTopInScrollContent();
     const maximum = Math.max(0, this.#options.root.scrollHeight - this.#options.root.clientHeight);
-    this.#options.root.scrollTop = Math.max(0, Math.min(maximum, contentTop + localTarget));
+    setLayoutScrollTop(this.#options.root, Math.max(0, Math.min(maximum, contentTop + localTarget)));
     list.schedule();
+  }
+
+  clearSearchMatch(): void {
+    this.#searchMatch = undefined;
+    this.#searchObserver?.disconnect();
+    this.#searchPaint?.clear();
+    this.#searchPaint = undefined;
+  }
+
+  async revealSearchMatch(match: SearchMatchRange, signal: AbortSignal): Promise<void> {
+    const session = this.#options.session;
+    const revision = session.adapter.revision;
+    const current = () => !signal.aborted && !this.#disposed && this.#active && revision === session.adapter.revision;
+    const source = session.adapter.text.text;
+    const root = this.#options.root;
+    if (!current()) return;
+    let target = previewSearchTarget(this.#content, match, source);
+    if (!target) {
+      let blockIndex = session.adapter.blocks.blockAt(match.from);
+      if (blockIndex === undefined) {
+        const effect = await this.#projectRootAround(match.from);
+        if (!current()) return;
+        const operation = effect?.renderPatch?.operations.find(slice => slice.parentId === "0" && slice.axis === "syntax-children");
+        const relative = operation?.inserted.findIndex(node => Number(node.sourceRange.from) <= match.from && match.from < Number(node.sourceRange.to));
+        if (operation && relative !== undefined && relative >= 0) blockIndex = operation.from + relative;
+      }
+      if (blockIndex === undefined) return;
+      if (!this.#rootList?.axis.count) await this.settled();
+      if (!current()) return;
+      this.applyScrollAnchor({ blockIndex, sourceOffset: match.from, progress: 0 });
+      await this.#rootList?.refresh();
+      if (!current()) return;
+      target = previewSearchTarget(this.#content, match, source);
+    }
+    const visited = new Set<HTMLElement>();
+    while (target && !target.range) {
+      const axisSelector = "[data-jot-virtual-source-axis]";
+      const axes = [...(target.element.matches(axisSelector) ? [target.element] : []),
+        ...target.element.querySelectorAll<HTMLElement>(axisSelector)];
+      const axisHost = axes.find(host => {
+        const owner = host.closest("[data-jot-source-from][data-jot-source-to]");
+        const range = owner && readDomSourceRange(owner);
+        return !visited.has(host) && range && range.from <= match.from && match.from < range.to;
+      });
+      if (!axisHost) break;
+      visited.add(axisHost);
+      const navigation = virtualSourceNavigation(axisHost);
+      const top = await navigation?.topAt(match.from);
+      if (!current()) return;
+      if (top === undefined) continue;
+      this.scrollToOffset(top);
+      await navigation?.refresh();
+      if (!current()) return;
+      target = previewSearchTarget(this.#content, match, source);
+    }
+    this.#searchMatch = match;
+    this.#paintSearchMatch(target);
+    const Observe = root.ownerDocument.defaultView?.MutationObserver;
+    if (Observe) {
+      this.#searchObserver ??= new Observe(() => this.#refreshSearchPaint());
+      this.#searchObserver.observe(this.#content, { childList: true, characterData: true, subtree: true });
+    }
+    if (!target) return;
+    const rect = target.range?.getBoundingClientRect() ?? target.element.getBoundingClientRect();
+    const bounds = root.getBoundingClientRect();
+    const delta = rect.top < bounds.top ? rect.top - bounds.top :
+      rect.bottom > bounds.bottom ? Math.min(rect.bottom - bounds.bottom, rect.top - bounds.top) : 0;
+    if (delta) this.scrollToOffset(root.scrollTop + delta);
+  }
+
+  visibleSourceOffset(): number {
+    return this.#visibleSourceOffset();
+  }
+
+  #paintSearchMatch(target: ReturnType<typeof previewSearchTarget>): void {
+    this.#searchPaint?.clear();
+    this.#searchPaint = target && { element: target.element, range: target.range,
+      clear: paintPreviewSearchMatch(target.element, target.range) };
+  }
+
+  #refreshSearchPaint(): void {
+    const match = this.#searchMatch;
+    if (match === undefined) return;
+    const source = this.#options.session.adapter.text.text;
+    const paint = this.#searchPaint;
+    if (paint?.element.isConnected && paint.range && paint.range.toString() === source.slice(match.from, match.to)) return;
+    this.#paintSearchMatch(previewSearchTarget(this.#content, match, source));
   }
 
   /**
@@ -424,9 +528,14 @@ export class EditorSurface {
       await this.#rootList?.refresh();
     }
     if (!this.#disposed && epoch === this.#layoutEpoch && generation === this.#scrollGeneration) {
-      this.applyScrollAnchor(anchor);
+      this.#restoreAnchor(anchor);
     }
     this.#directScrollbar?.schedule();
+  }
+
+  refreshContentGeometry(): void {
+    this.#pretextCache.clear();
+    this.#rootList?.schedule();
   }
 
   /** 等待已接受 effect 所调度的渲染/投影工作应用完成。 */
@@ -448,6 +557,7 @@ export class EditorSurface {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.clearSearchMatch();
     this.#rebuildEpoch += 1;
     this.#unsubscribe();
     this.#unsubscribeFold?.();
@@ -501,9 +611,9 @@ export class EditorSurface {
           0,
           this.#options.root.scrollHeight - this.#options.root.clientHeight,
         );
-        this.#options.root.scrollTop = preferredScrollTop === undefined
+        setLayoutScrollTop(this.#options.root, preferredScrollTop === undefined
           ? list.axis.offsetAt(Math.min(this.#foldAxis?.visibleAt(index) ?? index, list.axis.count - 1))
-          : Math.min(preferredScrollTop, maximum);
+          : Math.min(preferredScrollTop, maximum));
       }
     }
     await this.#withCommitReason(reason, () => list.refresh());
@@ -524,6 +634,7 @@ export class EditorSurface {
     return new DomVirtualList({
       host: this.#content,
       scrollElement: this.#options.root,
+      ownsScrollport: true,
       estimatedItemHeight: estimate,
       axis,
       overscanPixels: this.#options.overscanPixels,
@@ -552,6 +663,7 @@ export class EditorSurface {
     return new DomVirtualList({
       host: this.#content,
       scrollElement: this.#options.root,
+      ownsScrollport: true,
       estimatedItemHeight: estimate,
       axis,
       overscanPixels: this.#options.overscanPixels,
@@ -1009,7 +1121,7 @@ export class EditorSurface {
 
   #setUserScrollTop(value: number): void {
     if (Math.abs(value - this.#options.root.scrollTop) < 1) return;
-    this.#onScroll();
+    this.#onUserScroll();
     this.#options.root.scrollTop = value;
   }
 
@@ -1140,21 +1252,11 @@ export class EditorSurface {
     const view = root.ownerDocument.defaultView;
     return new Promise((resolve) => {
       let attempts = 0;
-      let observedScrollGeneration = initialScrollGeneration;
-      let lastApplied: number | undefined;
       const restore = () => {
-        if (this.#disposed || epoch !== this.#rebuildEpoch) {
+        if (this.#disposed || epoch !== this.#rebuildEpoch ||
+            this.#scrollGeneration !== initialScrollGeneration) {
           resolve();
           return;
-        }
-        if (this.#scrollGeneration !== observedScrollGeneration) {
-          // 程序化恢复本身也可能触发 scroll 事件。只有视口仍等于刚应用的值时
-          // 才继续；其他位置属于更新的用户/程序滚动，旧 refresh 不得覆盖它。
-          if (lastApplied === undefined || Math.abs(root.scrollTop - lastApplied) >= 1) {
-            resolve();
-            return;
-          }
-          observedScrollGeneration = this.#scrollGeneration;
         }
         const maximum = Math.max(0, root.scrollHeight - root.clientHeight);
         const axis = this.#rootList?.axis;
@@ -1162,8 +1264,7 @@ export class EditorSurface {
           anchorIndex >= 0 && anchorIndex < axis.count
           ? this.#contentTopInScrollContent() + axis.offsetAt(anchorIndex)
           : target;
-        lastApplied = preserveEnd ? maximum : Math.min(semanticTarget, maximum);
-        root.scrollTop = lastApplied;
+        setLayoutScrollTop(root, preserveEnd ? maximum : Math.min(semanticTarget, maximum));
         attempts += 1;
         if (!preserveEnd && maximum + 1 < semanticTarget && attempts < 12 && view !== null) {
           view.requestAnimationFrame(restore);

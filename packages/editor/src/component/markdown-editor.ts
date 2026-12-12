@@ -1,6 +1,8 @@
 import { linkModifier } from "../components/common/dom-renderer.js";
 import { EditorI18n, type EditorTranslations } from "../core/i18n.js";
 import type { DocumentPatch, EditorSelection, Revision, TextRange } from "@jot-md/editor-protocol";
+import { Compartment } from "@codemirror/state";
+import { panels } from "@codemirror/view";
 import {
   DEFAULT_EDITOR_BUDGETS,
   EditorDocumentSession,
@@ -36,7 +38,8 @@ import { installMarkdownEditorStyles } from "./styles.js";
 import { mountEditorCommandUI } from "./command-palette.js";
 import { mountEditorImagePreview } from "./image-preview.js";
 import { readEditorImageGallery } from "./image-gallery.js";
-import type { EditorSearchQuery } from "../hosts/source/search.js";
+import { previewSearchUpdates, setPreviewSearchPresentation, type EditorSearchQuery } from "../hosts/source/search.js";
+import type { SearchMatchRange } from "../hosts/shared/search-engine.js";
 import { safeUtf16Offset } from "../components/common/render-utils.js";
 import { applyEditorTypography, validateEditorLayoutStyle, type EditorLayoutStyle } from "../layout/pretext/options.js";
 import { applyEditorThemeColors, validateEditorTheme, type EditorTheme } from "./theme.js";
@@ -65,9 +68,11 @@ export interface MarkdownEditorOptions {
   readonly saveImage?: SaveEditorImage;
   /** Resolve a stored destination into a browser-loadable image URL for both rendering hosts. */
   readonly resolveImageSrc?: (destination: string) => string | undefined;
+  /** Treat source mode as literal text. Switching to a Markdown view restores structural editing. */
+  readonly plainTextSource?: boolean;
   readonly input?: Omit<
     CodeMirrorSourceOptions,
-    "root" | "session" | "transactions" | "onError" | "commands" | "history" | "saveImage"
+    "root" | "session" | "transactions" | "onError" | "commands" | "history" | "saveImage" | "plainText"
   >;
   /** 未指定时使用内置的编辑、格式、块结构和表格命令。 */
   readonly commands?: EditorCommandRegistry;
@@ -124,8 +129,12 @@ export class MarkdownEditor {
   readonly #disposeImagePreview: () => void;
   readonly #plugins: EditorPluginRegistry;
   readonly #commandActions = new Map<string, { run: () => boolean; available: () => boolean }>();
+  readonly #searchPlacement = new Compartment();
+  readonly #previewSearchPane: HTMLElement;
+  #previewSearchRequest: AbortController | undefined;
   readonly #commandListeners = new Set<(event: EditorCommandExecution) => void>();
   readonly #focusTargets = new Set<{ command: string; target: () => HTMLElement | undefined }>();
+  readonly #plainTextSource: boolean;
   #mode: MarkdownEditorMode;
   #surfaceMode: EditorSurfaceMode;
   #opened = false;
@@ -135,6 +144,11 @@ export class MarkdownEditor {
   #readOnly: boolean;
   readonly #onFontsLoaded = (): void => {
     if (!this.#disposed && this.#opened) void this.invalidateLayout().catch((error) => this.#onError?.(error));
+  };
+  readonly #onContentGeometry = (): void => {
+    if (this.#disposed || !this.#opened) return;
+    this.surface.refreshContentGeometry();
+    this.livePreview.refreshContentGeometry();
   };
   #modeTail: Promise<void> = Promise.resolve();
   readonly #onLinkKeyDown = (event: KeyboardEvent): void => {
@@ -177,6 +191,7 @@ export class MarkdownEditor {
     this.#root = options.root;
     this.i18n = new EditorI18n(options.locale, options.translations, options.root.ownerDocument.defaultView);
     this.i18n.scope(options.root);
+    this.#plainTextSource = options.plainTextSource ?? false;
     this.#mode = options.mode ?? "split";
     this.#surfaceMode = options.surfaceMode ?? modeSurface(this.#mode);
     const onError = options.onError ?? options.session.onError;
@@ -203,8 +218,8 @@ export class MarkdownEditor {
       },
       ...(this.#onError === undefined ? {} : { onError: this.#onError }),
     });
-    options.root.addEventListener("jot-image-metadata", this.#onFontsLoaded);
-    options.root.addEventListener("jot-math-rendered", this.#onFontsLoaded);
+    options.root.addEventListener("jot-image-metadata", this.#onContentGeometry);
+    options.root.addEventListener("jot-math-rendered", this.#onContentGeometry);
     options.root.ownerDocument.fonts?.addEventListener("loadingdone", this.#onFontsLoaded);
     void options.root.ownerDocument.fonts?.ready.then(this.#onFontsLoaded);
     if (options.installStyles !== false) {
@@ -222,6 +237,8 @@ export class MarkdownEditor {
     this.surfacePane = options.root.ownerDocument.createElement("div");
     this.surfacePane.className = "jot-markdown-editor__surface";
     this.surfacePane.tabIndex = 0;
+    this.#previewSearchPane = options.root.ownerDocument.createElement("div");
+    this.#previewSearchPane.className = "jot-markdown-editor__preview-search";
     options.root.replaceChildren(this.inputPane, this.surfacePane);
 
     this.#unsubscribeEvents = this.session.subscribe((effect) => {
@@ -286,9 +303,11 @@ export class MarkdownEditor {
     });
     const onInputTransaction = options.input?.onInputTransaction;
     const inputExtensions = [
-      ...(options.input?.extensions ?? []),
       this.headingFolds.extension,
       this.livePreview.extension,
+      this.#searchPlacement.of(this.#mode === "preview" || this.#mode === "pretext"
+        ? panels({ bottomContainer: this.#previewSearchPane }) : []),
+      previewSearchUpdates(),
     ];
     this.input = new CodeMirrorSource({
       root: this.inputPane,
@@ -296,9 +315,9 @@ export class MarkdownEditor {
       transactions: this.transactions,
       commands: this.commands,
       ...options.input,
+      plainText: this.#plainTextSource && this.#mode === "source",
       ...(options.saveImage === undefined ? {} : { saveImage: options.saveImage }),
       history: historySnapshot,
-      extensions: inputExtensions,
       onInputTransaction: (event) => {
         this.events.acceptInput(event);
         onInputTransaction?.(event);
@@ -314,7 +333,7 @@ export class MarkdownEditor {
       },
       onCommandAction: (action) => this.#commandAction(action) || options.input?.onCommandAction?.(action) === true,
       ...(this.#onError === undefined ? {} : { onError: this.#onError }),
-    }, () => this.#opened ? undefined : this.open());
+    }, () => this.#opened ? undefined : this.open(), inputExtensions);
     if (initialLayout !== undefined) {
       applyEditorTypography(this.input.view.contentDOM, initialLayout);
       applyEditorTypography(this.surfacePane, initialLayout);
@@ -363,6 +382,14 @@ export class MarkdownEditor {
       ...(this.#onError === undefined ? {} : { onError: this.#onError }),
     });
     this.#applyVisibility();
+    setPreviewSearchPresentation(this.input.view, {
+      active: () => this.inputPane.hidden === true,
+      mountPanel: () => { if (!this.#previewSearchPane.isConnected) this.#root.append(this.#previewSearchPane); },
+      unmountPanel: () => this.#previewSearchPane.remove(),
+      origin: () => this.surface.visibleSourceOffset(),
+      show: match => this.#showPreviewSearchMatch(match),
+      focus: () => this.surfacePane.focus({ preventScroll: true }),
+    });
     this.livePreview.setEnabled(this.#mode === "live-preview");
     this.#commandUI = mountEditorCommandUI(this.#root, {
       commands: this.commands,
@@ -450,9 +477,20 @@ export class MarkdownEditor {
     this.#assertLive();
     const task = this.#modeTail.then(async () => {
       if (this.#disposed || mode === this.#mode) return;
+      const movingSearchPanel = (this.inputPane.hidden === true) !== (mode === "preview" || mode === "pretext");
+      const searchWasFocused = movingSearchPanel && this.input.view.root.activeElement?.closest(".jot-search-panel") != null &&
+        this.#root.contains(this.input.view.root.activeElement);
+      if (movingSearchPanel) this.input.closeSearch();
       this.#mode = mode;
       if (mode === "pretext" || mode === "preview") this.#surfaceMode = mode;
       this.#applyVisibility();
+      if (movingSearchPanel) {
+        this.input.view.dispatch({ effects: this.#searchPlacement.reconfigure(
+          this.inputPane.hidden ? panels({ bottomContainer: this.#previewSearchPane }) : [],
+        ) });
+        if (searchWasFocused && this.#opened) this.focus();
+      }
+      if (this.#plainTextSource) this.input.setPlainText(mode === "source");
       this.livePreview.setEnabled(mode === "live-preview");
       const showSurface = surfaceVisible(mode);
       if (!showSurface) await this.surface.setActive(false);
@@ -607,8 +645,27 @@ export class MarkdownEditor {
 
   async openSearch(options: { readonly replace?: boolean } = {}): Promise<boolean> {
     this.#assertOpened();
-    if (this.inputPane.hidden) await this.setMode("live-preview");
+    if (options.replace && this.inputPane.hidden) {
+      if (this.#readOnly) return false;
+      await this.setMode("live-preview");
+    }
+    if (this.#disposed) return false;
     return this.input.openSearch(options);
+  }
+
+  #showPreviewSearchMatch(match: SearchMatchRange | undefined): void {
+    this.#previewSearchRequest?.abort();
+    this.#previewSearchRequest = undefined;
+    this.surface.clearSearchMatch();
+    if (match === undefined) return;
+    const request = this.#previewSearchRequest = new AbortController();
+    void (async () => {
+      const doc = this.input.view.state.doc;
+      await this.input.settled();
+      if (request.signal.aborted || this.input.view.state.doc !== doc) return;
+      this.headingFolds.reveal(match.from, match.to);
+      await this.surface.revealSearchMatch(match, request.signal);
+    })().catch(error => { if (!request.signal.aborted) this.#onError?.(error); });
   }
 
   get searchQuery(): EditorSearchQuery { return this.input.searchQuery; }
@@ -698,13 +755,14 @@ export class MarkdownEditor {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#previewSearchRequest?.abort();
     this.#lifetime?.abort();
     this.#plugins.dispose(this.#onError);
     this.#commandActions.clear();
     this.#commandListeners.clear();
     this.#root.ownerDocument.fonts?.removeEventListener("loadingdone", this.#onFontsLoaded);
-    this.#root.removeEventListener("jot-image-metadata", this.#onFontsLoaded);
-    this.#root.removeEventListener("jot-math-rendered", this.#onFontsLoaded);
+    this.#root.removeEventListener("jot-image-metadata", this.#onContentGeometry);
+    this.#root.removeEventListener("jot-math-rendered", this.#onContentGeometry);
     this.inputPane.removeEventListener("keydown", this.#onLinkKeyDown, true);
     this.#root.removeEventListener("keydown", this.#onShortcutKeyDown);
     this.#commandUI.dispose();
@@ -790,6 +848,7 @@ export class MarkdownEditor {
   async #executeVisibleCommand(id: string): Promise<boolean> {
     const command = this.commands.command(id);
     if (command === undefined) return false;
+    if (id === "search.replace" && this.inputPane.hidden && this.#readOnly) return false;
     if (command.requiresInput !== false && this.inputPane.hidden) {
       await this.setMode("live-preview");
       if (this.#disposed) return false;

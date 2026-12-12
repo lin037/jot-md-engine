@@ -1,5 +1,18 @@
 #let input = json("document.json")
 #let options = input.options
+#let colors = input.at("colors", default: (:))
+#let palette = (
+  ink: rgb(colors.at("ink", default: "#202b29")),
+  heading: rgb(colors.at("heading", default: "#1e4a45")),
+  link: rgb(colors.at("link", default: "#1e6661")),
+  header: rgb(colors.at("header", default: "#e5eeea")),
+  line: rgb(colors.at("line", default: "#c3d2cb")),
+  code: rgb(colors.at("code", default: "#edf2ef")),
+  stripe: rgb(colors.at("stripe", default: "#f6f8f7")),
+  quote: rgb(colors.at("quote", default: "#f3f6f5")),
+  accent: rgb(colors.at("accent", default: "#7a9d92")),
+  muted: rgb(colors.at("muted", default: "#617772")),
+)
 #let continuous = sys.inputs.at("flow", default: "paged") == "continuous"
 #let columns-count = if continuous { 1 } else { options.columns }
 #let use-regions = columns-count > 1 and input.nodes.any(node => node.line in options.spanBefore)
@@ -20,11 +33,11 @@
 #set columns(gutter: options.gutter * 1mm)
 #set text(
   font: options.font, size: options.fontSize * 1pt,
-  fill: rgb("#202b29"), lang: "en", region: "US",
+  fill: palette.ink, lang: "en", region: "US",
 )
 #set par(leading: options.lineSpacing * 1em, spacing: .9em)
-#show heading.where(level: 1): set text(size: 1.72em * options.headingScale, fill: rgb("#1e4a45"))
-#show heading.where(level: 2): set text(size: 1.35em * options.headingScale, fill: rgb("#1e4a45"))
+#show heading.where(level: 1): set text(size: 1.72em * options.headingScale, fill: palette.heading)
+#show heading.where(level: 2): set text(size: 1.35em * options.headingScale, fill: palette.heading)
 #show heading: set block(above: 1.1em, below: .5em, sticky: true)
 
 #let children(node) = node.at("children", default: ())
@@ -45,10 +58,13 @@
   else if node.kind == "link" {
     // Web links can be emitted directly. Local Markdown paths remain visible link text.
     if node.url.starts-with("https://") or node.url.starts-with("http://") or node.url.starts-with("mailto:") {
-      link(node.url, text(fill: rgb("#1e6661"), inline(body)))
+      link(node.url, text(fill: palette.link, inline(body)))
     } else { inline(body) }
   }
-  else if node.kind == "task-marker" { text(node.label) }
+  else if node.kind == "task-marker" {
+    box(width: .85em, height: .85em, stroke: .65pt + palette.muted, inset: 0pt,
+      align(center + horizon, if node.label == "☑" { text(size: .75em, "×") }))
+  }
   else if node.kind == "inline-code" { raw(literal) }
   else if node.kind == "image" or node.kind == "inline-math" {
     let info = asset(node)
@@ -107,11 +123,12 @@
     let rows = body.map(row => children(row).slice(0, calc.min(node.align.len(), children(row).len())))
     let row-cells(row) = range(node.align.len()).map(i => if i < row.len() { cell(row.at(i)) } else { [] })
     let has-header = body.first().header
+    let widths = node.at("table", default: (:)).at("widths", default: ())
     table(
-      columns: node.align.map(_ => 1fr),
+      columns: if widths.len() == node.align.len() { widths.map(w => w * 1fr) } else { node.align.map(_ => 1fr) },
       align: node.align.map(name => alignments.at(name, default: left)),
-      fill: (_, y) => if y == 0 and has-header { rgb("#e5eeea") } else if calc.odd(y) { rgb("#f6f8f7") },
-      stroke: .35pt + rgb("#c3d2cb"),
+      fill: (_, y) => if y == 0 and has-header { palette.header } else if calc.odd(y) { palette.stripe },
+      stroke: .35pt + palette.line,
       inset: (x: 4pt, y: 4pt),
       ..(if has-header {
         let headers = table.header(repeat: true, ..row-cells(rows.first()).map(cell => strong(cell)))
@@ -122,7 +139,7 @@
   else if node.kind == "block-quote" {
     block(
       inset: (left: 9pt, top: 4pt, bottom: 4pt, right: 6pt),
-      stroke: (left: 1.5pt + rgb("#7a9d92")), fill: rgb("#f3f6f5"),
+      stroke: (left: 1.5pt + palette.accent), fill: palette.quote,
       body.map(child => draw(child, width: width)).join(),
     )
   }
@@ -138,16 +155,16 @@
     } else {
       // A breakable block of individual lines keeps full source visible across pages.
       block(
-        width: 100%, fill: rgb("#edf2ef"), inset: 7pt,
-        stroke: .35pt + rgb("#c3d2cb"), radius: 3pt,
+        width: 100%, fill: palette.code, inset: 7pt,
+        stroke: .35pt + palette.line, radius: 3pt,
         node.text.split("\n").enumerate().map(((index, line)) => {
           par(text(font: ("New Computer Modern Mono", ..options.font), size: .88em,
-            [#text(fill: rgb("#617772"))[#{index + 1}] #h(.5em)#text(line)]))
+            [#text(fill: palette.muted)[#{index + 1}] #h(.5em)#text(line)]))
         }).join(),
       )
     }
   }
-  else if node.kind == "thematic-break" { line(length: 100%, stroke: .5pt + rgb("#a0b5ad")) }
+  else if node.kind == "thematic-break" { line(length: 100%, stroke: .5pt + rgb(colors.at("line", default: "#a0b5ad"))) }
   else if node.kind == "blank-line" { none }
   else { inline(body) }
 }

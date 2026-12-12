@@ -31,7 +31,7 @@ try {
  assert.equal(await c.evaluate(`document.querySelector('#font').value`),'sans');
  assert.match(await c.evaluate(`getComputedStyle(document.querySelector('.cm-content')).fontFamily`),/system-ui.*PingFang/);
  const headings=await c.evaluate(`[...document.querySelectorAll('.cm-line[data-jot-heading-level]')].slice(0,2).map(line=>parseFloat(getComputedStyle(line).fontSize))`);
- assert.deepEqual(headings,[28,22],'default H1 and H2 follow the Demo type scale');
+ assert.deepEqual(headings,[25,20],'default H1 and H2 follow the Demo type scale');
  const initialSource=await source();
  assert(initialSource.includes('![布局示意图](./pretext-layout.svg)'),'fixture contains a real image');
  const localeValue = () => c.evaluate("document.querySelector('#editor-locale').value");
@@ -188,7 +188,7 @@ try {
    const right=list.getBoundingClientRect().right;
    const borderless=style=>[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth]
      .every(width=>width==='0px');
-   return rows.length===5 && rows.every(row=>{
+   return rows.length===8 && rows.every(row=>{
      const label=row.querySelector('button'), value=row.querySelector('dd');
      const labelStyle=getComputedStyle(label);
      const labelBox=label.getBoundingClientRect(), valueBox=value.getBoundingClientRect();
@@ -210,6 +210,11 @@ try {
    return {mounted,total,log:document.querySelectorAll('#runtime-log li').length,heap:document.querySelector('#metric-heap').textContent};
  })()`);
  assert(runtime.mounted>0 && runtime.mounted<350 && runtime.total>5000 && runtime.log>0 && runtime.log<=12,JSON.stringify(runtime));
+ assert(await c.evaluate(`(()=>{
+   const n=document.querySelectorAll('#latency-bars span').length;
+   return n>0 && n<=32 && /P95/.test(document.querySelector('#latency-stats').textContent)
+     && /ms$/.test(document.querySelector('#metric-wire').textContent);
+ })()`),'bounded sync samples and request round trip');
  assert.match(runtime.heap,/MiB|仅 Chromium 可查看|Chromium only/);
  const pos=await c.evaluate(`(()=>{const box=document.querySelector('.performance-metrics button').getBoundingClientRect();return{x:box.x+6,y:box.y+box.height/2}})()`);
  await c.command('Input.dispatchMouseEvent',{type:'mouseMoved',...pos});
@@ -268,7 +273,7 @@ try {
   await waitForEvaluation(c,`document.querySelector('#status').dataset.state==='complete'`,20000);
   assert.equal(await source(),initialSource,`${scenario.font}/${scenario.theme}: appearance changes preserve Markdown`);
   const presentation=await c.evaluate(`(()=>{const root=document.querySelector('#editor-root'),content=root.querySelector('.cm-content'),s=getComputedStyle(root),t=getComputedStyle(content),toolbar=getComputedStyle(document.querySelector('.toolbar label'));return{mode:root.dataset.jotEditorMode,font:t.fontFamily,size:parseFloat(t.fontSize),color:s.color,background:s.backgroundColor,muted:toolbar.color,surround:getComputedStyle(document.documentElement).backgroundColor,pageOverflow:document.documentElement.scrollWidth-innerWidth,scroller:root.querySelector('.cm-scroller').clientWidth,scrollWidth:root.querySelector('.cm-scroller').scrollWidth,wideNonCodeLines:[...content.querySelectorAll('.cm-line:not(.jot-live-preview-native-block--fenced-code)')].filter(line=>line.scrollWidth>line.clientWidth+1).map(line=>({text:line.textContent.slice(0,60),client:line.clientWidth,scroll:line.scrollWidth}))}})()`);
-  assert.equal(presentation.mode,'live-preview');assert.equal(presentation.size,17);
+  assert.equal(presentation.mode,'live-preview');assert.equal(presentation.size,15);
   assert(presentation.font.toLowerCase().includes(scenario.font==='sans'?'system':scenario.font==='serif'?'songti':'monospace'),`font option applies ${scenario.font}`);
   assert(presentation.pageOverflow<=1,'the page must not overflow horizontally');
   // Long code lines intentionally retain whitespace and can scroll horizontally.

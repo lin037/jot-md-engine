@@ -8,6 +8,25 @@ interface SourceAnchor extends DomSourceRange {
   readonly element: Element;
 }
 
+export function domTextRange(element: HTMLElement, from: number, to: number): Range | undefined {
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const range = element.ownerDocument.createRange();
+  let offset = 0, started = false;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    if (!started && from <= offset + length) {
+      range.setStart(node, Math.max(0, from - offset));
+      started = true;
+    }
+    if (started && to <= offset + length) {
+      range.setEnd(node, Math.max(0, to - offset));
+      return range;
+    }
+    offset += length;
+  }
+  return undefined;
+}
+
 /** Missing attributes are not the valid source position zero. */
 export function readDomSourceRange(element: Element): DomSourceRange | undefined {
   return readDomRange(element, "data-jot-source");

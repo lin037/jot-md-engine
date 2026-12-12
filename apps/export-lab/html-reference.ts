@@ -6,6 +6,7 @@ export async function mountPrintReference(
   renderAsset: (node: ExportNode) => HTMLElement | undefined,
   host = document.body,
   signal?: AbortSignal,
+  onTable?: (node: ExportNode, table: HTMLTableElement) => void,
 ): Promise<void> {
   host.replaceChildren();
   const style = document.head.querySelector<HTMLStyleElement>("style[data-export-layout]") ?? document.createElement("style");
@@ -53,6 +54,7 @@ export async function mountPrintReference(
     const kids = node.children ?? [];
     if (node.kind === "table") {
       const table = document.createElement("table");
+      onTable?.(node, table);
       const header = table.createTHead();
       const body = table.createTBody();
       function* rows() {

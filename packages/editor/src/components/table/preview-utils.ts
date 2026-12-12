@@ -49,5 +49,9 @@ export function tableLayoutEvidenceKey(evidence: TableLayoutEvidence | undefined
     ...(evidence.nonEmptyCells ?? []),
     "|",
     ...(evidence.demandWeights ?? []),
+    "|",
+    ...(evidence.typicalColumns ?? []),
+    "|",
+    ...(evidence.wrapWeights ?? []),
   ].join(",");
 }

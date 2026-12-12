@@ -32,6 +32,7 @@ import { applyOptimisticQuoteEdits, emptyQuoteForwardDeleteAt, leadingQuoteMarke
 import { applyOptimisticCodeLines, resolveOptimisticCodeLines } from "./optimistic-code-lines.js";
 import { resolveListIndents } from "./list-indent.js";
 import { quotedCodeLineAt, type QuotedCodeLine } from "./quoted-code-line.js";
+import { createLivePreviewLayoutMeasurement } from "./viewport.js";
 
 const wrapperNodeIds = new WeakMap<BlockWrapper, string>();
 const codeScrollWrappers = new WeakSet<BlockWrapper>();
@@ -182,6 +183,7 @@ export function createLivePreviewExtension(
       keydown: (event, view) => callbacks.onKeyDown(view, event),
       beforeinput: (event, view) => callbacks.onBeforeInput(view, event as InputEvent),
     })),
+    createLivePreviewLayoutMeasurement(callbacks.isEnabled),
     livePreviewTheme,
   ];
 
@@ -434,16 +436,21 @@ function mapUnaffectedDecorations(
     invalidatedNodes.add(optimisticOpening.id);
   }
   value.decorations.between(0, transaction.startState.doc.length, (from, to, decoration) => {
-    // The damage window includes the neighboring LF. Preserve rendered
-    // content when the input is on the following line, outside the old range.
+    // The damage window includes the neighboring LF. Keep rendered content
+    // when an edit only reaches the other side of an intact line boundary.
     if (decoration.spec.jotLiveRenderedWidget === true) {
-      // A block owns its terminating LF. An inline image or formula may end
-      // just before that LF, which must remain intact for this fast path.
-      const block = decoration.spec.block === true;
-      const following = block ? to : to + 1;
-      if (edits.some(edit => following <= edit.from && edit.from <= to + 1) &&
-          (block || transaction.startState.doc.sliceString(to, following) === "\n") &&
-          edits.every(edit => following <= edit.from || edit.to + 1 < from)) {
+      const preceding = from - 1;
+      const precedingEdit = edits.some(edit => edit.to === preceding) &&
+        transaction.startState.doc.sliceString(preceding, from) === "\n";
+      // A block includes its terminating LF when it has one. A block ending
+      // at EOF without a newline has no following physical line.
+      const followingBreak = decoration.spec.block === true ? to - 1 : to;
+      const following = followingBreak + 1;
+      const followingEdit = edits.some(edit => following <= edit.from && edit.from <= to + 1) &&
+        transaction.startState.doc.sliceString(followingBreak, following) === "\n";
+      if ((precedingEdit || followingEdit) && edits.every(edit =>
+        edit.to < (precedingEdit ? from : preceding) ||
+        (followingEdit ? following <= edit.from : to + 1 < edit.from))) {
         adjacentWidgets.add(decoration);
       }
     }

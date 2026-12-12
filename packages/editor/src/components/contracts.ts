@@ -1,3 +1,4 @@
+import type { TableLayoutOptions, TableWidthStorage } from "./table/public.js";
 import type { RenderNode, TextRange } from "@jot-md/editor-protocol";
 
 /**
@@ -15,6 +16,7 @@ export interface MarkdownComponentModel {
 /** 组件适配器可声明的宿主能力；缺失能力必须显式降级，不能临时打补丁。 */
 export type MarkdownComponentCapability =
   | "preview"
+  | "static"
   | "pretext"
   | "live-preview"
   | "projection"
@@ -299,6 +301,24 @@ export interface ComponentPreviewAdapter<Model extends MarkdownComponentModel> {
   ): ComponentPreviewInstance | undefined;
 }
 
+export interface ComponentStaticContext {
+  readonly document: Document;
+  readonly mount: (node: RenderNode) => HTMLElement;
+  readonly source: (node: RenderNode) => string;
+  readonly renderMath: (node: RenderNode, source: string) => Node;
+  readonly prepareCode: (node: RenderNode, source: string, host: HTMLElement, code: HTMLElement) => void;
+  readonly table?: {
+    readonly resolveTableKey: NonNullable<TableLayoutOptions["resolveTableKey"]>;
+    readonly widthStorage: Pick<TableWidthStorage, "load">;
+  };
+  /** Read layout first. Return a write to run after all measurements for the page. */
+  readonly onLayout: (measure: () => void | (() => void)) => void;
+}
+
+export interface ComponentStaticAdapter<Model extends MarkdownComponentModel> {
+  mount(model: Model, context: ComponentStaticContext): HTMLElement;
+}
+
 /**
  * 组件定义是宿主无关的注册单元。Preview/PreText/Live Preview 的具体实现可以
  * 使用不同 DOM，但必须从同一个 Model、sourceRange 和 contentVersion 出发。
@@ -310,6 +330,7 @@ export interface MarkdownComponentDefinition<Model extends MarkdownComponentMode
   createModel(node: RenderNode): Model | undefined;
   readonly capabilities: Readonly<{
     readonly preview?: ComponentPreviewAdapter<Model>;
+    readonly static?: ComponentStaticAdapter<Model>;
     readonly pretext?: ComponentPreTextAdapter<Model>;
     readonly livePreview?: ComponentLivePreviewAdapter<Model>;
     readonly projection?: ComponentProjectionAdapter<Model>;
@@ -326,6 +347,8 @@ export function hasComponentCapability(
   switch (capability) {
     case "preview":
       return definition.capabilities.preview !== undefined;
+    case "static":
+      return definition.capabilities.static !== undefined;
     case "pretext":
       return definition.capabilities.pretext !== undefined;
     case "live-preview":

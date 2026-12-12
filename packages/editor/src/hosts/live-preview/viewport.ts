@@ -1,4 +1,5 @@
-import { EditorView } from "@codemirror/view";
+import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import type { Extension, Text } from "@codemirror/state";
 import {
   logicalScrollLeft,
   setLogicalScrollLeft,
@@ -131,17 +132,162 @@ export function restoreLivePreviewViewport(
   }
 }
 
+interface PaintedLineAnchor {
+  readonly element: HTMLElement;
+  readonly position: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+const paintedLayout = new WeakMap<EditorView, LivePreviewLayout>();
+
+class LivePreviewLayout {
+  #lines: readonly PaintedLineAnchor[] = [];
+  #pending: { readonly doc: Text; readonly epoch: number; readonly top: number; readonly bottom: number } | undefined;
+  #queued = false;
+  #explicitAnchor = false;
+  readonly #observer: MutationObserver | undefined;
+  readonly #measurement = {
+    read: () => {
+      if (!this.#queued) {
+        this.#queued = true;
+        queueMicrotask(() => { if (this.#queued) this.finish(); });
+      }
+    },
+  };
+
+  constructor(readonly view: EditorView, readonly isEnabled: () => boolean) {
+    paintedLayout.set(view, this);
+    const Observe = view.dom.ownerDocument.defaultView?.MutationObserver;
+    if (Observe !== undefined) {
+      this.#observer = new Observe(records => {
+        if (this.isEnabled() && view.dom.isConnected && !view.compositionStarted &&
+            records.some(({ target }) => {
+              const element = target.nodeType === 1 ? target as Element : target.parentElement;
+              const widget = element?.closest(".jot-live-preview-widget");
+              return widget != null && view.contentDOM.contains(widget);
+            }) &&
+            Math.abs(view.contentDOM.getBoundingClientRect().height / view.scaleY - view.contentHeight) > 1) {
+          measureLivePreviewLayout(view);
+        }
+      });
+      this.#observer.observe(view.contentDOM, { childList: true, characterData: true, attributes: true, subtree: true });
+    }
+    this.schedule();
+  }
+
+  update(update: ViewUpdate): void {
+    if (!this.isEnabled() || update.docChanged || update.selectionSet) this.invalidate();
+    if (!this.isEnabled() || !(update.viewportChanged || update.geometryChanged)) return;
+    if (update.transactions.length === 0) this.begin();
+    this.schedule();
+  }
+
+  begin(): void {
+    const { view } = this;
+    const scroll = view.scrollDOM;
+    const top = scroll.scrollTop, bottom = top + scroll.clientHeight;
+    if (this.#pending === undefined && !this.#explicitAnchor && this.isEnabled() &&
+        !view.compositionStarted && !sourceLines.has(view) && this.#lines.length > 0 &&
+        top > 0 && bottom < scroll.scrollHeight - 1) {
+      this.#pending = { doc: view.state.doc, epoch: userScrollEpochs.get(view) ?? 0, top, bottom };
+    }
+  }
+
+  schedule(): void {
+    this.view.requestMeasure(this.#measurement);
+  }
+
+  invalidate(): void {
+    this.#pending = undefined;
+    this.#lines = [];
+  }
+
+  withExplicitAnchor(action: () => void): void {
+    const previous = this.#explicitAnchor;
+    this.#explicitAnchor = true;
+    this.invalidate();
+    try {
+      action();
+    } finally {
+      this.#explicitAnchor = previous;
+      if (!previous) this.schedule();
+    }
+  }
+
+  finish(): void {
+    this.#queued = false;
+    const pending = this.#pending;
+    this.#pending = undefined;
+    const { view } = this;
+    const scroll = view.scrollDOM;
+    if (this.#explicitAnchor || !this.isEnabled() || !scroll.isConnected) return;
+    if (view.compositionStarted) {
+      this.invalidate();
+      return;
+    }
+    const paneTop = scroll.getBoundingClientRect().top + scroll.clientTop * view.scaleY;
+    if (pending !== undefined && pending.doc === view.state.doc && !sourceLines.has(view) &&
+        pending.epoch === (userScrollEpochs.get(view) ?? 0)) {
+      const inView = this.#lines.filter(line => line.bottom > pending.top && line.top < pending.bottom);
+      const candidates = [...inView.filter(line => line.top >= pending.top), ...inView.filter(line => line.top < pending.top)];
+      for (const { element, position, top } of candidates) {
+        if (!view.contentDOM.contains(element) || view.posAtDOM(element) !== position) continue;
+        const actual = (element.getBoundingClientRect().top - paneTop) / view.scaleY;
+        const residual = actual - (top - pending.top);
+        if (Math.abs(residual) > 1) scroll.scrollTop += residual;
+        break;
+      }
+    }
+    const top = scroll.scrollTop;
+    const lines: PaintedLineAnchor[] = [];
+    for (const element of view.contentDOM.querySelectorAll<HTMLElement>(".cm-line, .jot-live-preview-widget--block:not([aria-hidden=true])")) {
+      const bounds = element.getBoundingClientRect();
+      if (bounds.height === 0 || (element.classList.contains("cm-line") && !element.textContent?.trim())) continue;
+      lines.push({ element, position: view.posAtDOM(element), top: top + (bounds.top - paneTop) / view.scaleY,
+        bottom: top + (bounds.bottom - paneTop) / view.scaleY });
+    }
+    this.#lines = lines;
+  }
+
+  destroy(): void {
+    this.invalidate();
+    this.#observer?.disconnect();
+    paintedLayout.delete(this.view);
+  }
+}
+
+export function createLivePreviewLayoutMeasurement(isEnabled: () => boolean): Extension {
+  return [
+    ViewPlugin.define(view => new LivePreviewLayout(view, isEnabled)),
+    EditorView.scrollHandler.of(view => {
+      paintedLayout.get(view)?.invalidate();
+      return false;
+    }),
+  ];
+}
+
+export function measureLivePreviewLayout(view: EditorView, action?: () => void): void {
+  const layout = paintedLayout.get(view);
+  layout?.begin();
+  action?.();
+  view.requestMeasure();
+  if (!view.compositionStarted) {
+    view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+    layout?.finish();
+  }
+}
+
+function withExplicitLayoutAnchor(view: EditorView, action: () => void): void {
+  const layout = paintedLayout.get(view);
+  if (layout === undefined) action();
+  else layout.withExplicitAnchor(action);
+}
+
 /** Compensate only the synchronous movement of a focused native caret below an async block.
  * Sampling at commit time respects any scroll or selection change during rendering. */
 export function preserveVisibleCaret(view: EditorView, sourceEnd: number, commit: () => void): void {
-  const commitAndMeasure = () => {
-    commit();
-    // Finish CodeMirror's own height and viewport compensation before paint.
-    // A ResizeObserver alone can leave one frame of the expanded widget at
-    // the old scroll position, even when the eventual anchor is correct.
-    view.requestMeasure();
-    view.lineBlockAtHeight(view.scrollDOM.scrollTop);
-  };
+  const commitAndMeasure = () => measureLivePreviewLayout(view, commit);
   const selection = view.state.selection.main;
   if (!view.hasFocus || view.composing || !selection.empty || selection.head < sourceEnd || sourceLines.has(view)) {
     commitAndMeasure();
@@ -166,13 +312,17 @@ export function preserveVisibleCaret(view: EditorView, sourceEnd: number, commit
     }
   }
   const pane = view.scrollDOM.getBoundingClientRect();
-  commitAndMeasure();
-  if (before.height && before.top >= pane.top && before.bottom <= pane.bottom) {
+  if (!before.height || before.top < pane.top || before.bottom > pane.bottom) {
+    commitAndMeasure();
+    return;
+  }
+  withExplicitLayoutAnchor(view, () => {
+    commitAndMeasure();
     const after = measure();
     if (after.height && Math.abs(after.top - before.top) >= 1) {
       view.scrollDOM.scrollTop += (after.top - before.top) / view.scaleY;
     }
-  }
+  });
 }
 
 /** 在同步更新后立即恢复一次，并在浏览器完成下一轮布局后再确认一次。 */
@@ -180,6 +330,10 @@ export function preserveLivePreviewViewport(
   view: EditorView,
   action: () => void,
 ): void {
+  withExplicitLayoutAnchor(view, () => preserveSourceViewport(view, action));
+}
+
+function preserveSourceViewport(view: EditorView, action: () => void): void {
   const line = sourceLines.get(view);
   if (line) {
     action();

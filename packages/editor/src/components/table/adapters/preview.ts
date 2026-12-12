@@ -15,6 +15,7 @@ import {
   type TableLayoutEvidence,
 } from "../layout.js";
 import { DomVirtualList } from "../../../core/virtual/dom-virtual-list.js";
+import { locateProjectedSource } from "../../../adapter/projection-location.js";
 import {
   cssPixels,
   logicalScrollLeft,
@@ -113,6 +114,11 @@ export class TableGrid implements TablePreviewComponent {
     readonly column: number;
     readonly startX: number;
     readonly startWidth: number;
+    readonly sign: number;
+    readonly cancel: () => void;
+    pending: number;
+    frame?: number;
+    moved: boolean;
     readonly handle: HTMLElement;
   } | undefined;
   #headerNode: RenderNode | undefined;
@@ -190,11 +196,12 @@ export class TableGrid implements TablePreviewComponent {
     host.dataset["jotTableAutoWidth"] = this.#layout.autoWidth;
     host.setAttribute("aria-rowcount", String(Math.max(0, node.childCount)));
     host.setAttribute("aria-colcount", String(this.#layout.count));
-    this.#unsubscribeLayout = this.#layout.subscribe(() => {
+    this.#unsubscribeLayout = this.#layout.onGeometryChange(() => {
       if (this.#disposed) return;
-      this.#renderedColumnWindow = undefined;
-      this.#rows.schedule();
-      this.#renderHeader();
+      this.#applyMountedColumnWidths();
+      if (this.#layout.needsAutoWidthMeasurement && this.#layout.autoWidth === "stable") {
+        this.#scheduleColumnMeasurement();
+      }
     });
     this.#header.addEventListener("pointerdown", this.#onResizePointerDown);
     host.addEventListener("mousedown", this.#onCellPointerDown);
@@ -215,7 +222,7 @@ export class TableGrid implements TablePreviewComponent {
         runtime.options.anchorTableScrollWithinRows,
       ),
       overscanPixels: runtime.options.overscanPixels,
-      anchorScrollWithinItems: runtime.options.anchorTableScrollWithinRows,
+      locateSourceIndex: locateProjectedSource(runtime.options.session, node.id, "syntax-children", 1),
       canMeasure: element => element.dataset["jotTablePendingCells"] === undefined,
       getItem: (index) => store.nodeAt(node.id, "syntax-children", index + 1),
       itemKey: (item) => runtime.key(item),
@@ -298,6 +305,13 @@ export class TableGrid implements TablePreviewComponent {
     // Row count changes resize the vertical axis. Only a column-schema
     // change reopens the stable column widths.
     if (columnSchemaChanged) {
+      this.#resizeEnd();
+      const table = this.#runtime.options.table;
+      if (table?.widthStorage && table.resolveTableKey) {
+        this.#layout.setStorageKey(table.resolveTableKey({
+          runtimeId: node.id, columnCount, sourceRange: node.sourceRange,
+        })?.trim());
+      }
       this.#intrinsicPreferredWidths = undefined;
       this.#layout.invalidateAutoWidths();
       this.#columnMeasurementEpoch += 1;
@@ -455,7 +469,7 @@ export class TableGrid implements TablePreviewComponent {
     const target = event.target instanceof Element
       ? event.target.closest<HTMLElement>(".jot-table-cell[data-jot-column-index]")
       : null;
-    if (target === null || target.closest(".jot-table-column-resize") !== null) return;
+    if (target === null || (event.target as Element).closest(".jot-table-column-resize")) return;
     const rowIndex = Number(target.closest('[role="row"]')?.getAttribute("aria-rowindex"));
     const column = Number(target.dataset["jotColumnIndex"]);
     if (!Number.isInteger(rowIndex) || rowIndex < 1 || !Number.isInteger(column)) return;
@@ -1122,18 +1136,7 @@ export class TableGrid implements TablePreviewComponent {
     this.#layout.sealAutoWidths();
     if (!changed) return;
 
-    for (const cell of this.#host.querySelectorAll<HTMLElement>(
-      ".jot-table-cell[data-jot-column-index]",
-    )) {
-      const index = Number(cell.dataset["jotColumnIndex"]);
-      if (Number.isSafeInteger(index) && index >= 0 && index < this.#layout.count) {
-        cell.style.width = `${this.#layout.sizeAt(index)}px`;
-      }
-    }
     setLogicalScrollLeft(this.#host, this.#layout.offsetAt(anchorIndex) + insideAnchor);
-    this.#renderedColumnWindow = undefined;
-    this.#rows.schedule();
-    this.#renderHeader();
   }
 
   #minimumColumnWidth(): number {
@@ -1146,7 +1149,7 @@ export class TableGrid implements TablePreviewComponent {
   }
 
   #onResizePointerDown = (event: PointerEvent): void => {
-    if (!this.#layout.resizableColumns || this.#disposed) return;
+    if (!this.#layout.resizableColumns || this.#disposed || this.#resizeDrag || event.button !== 0) return;
     const target = event.target instanceof HTMLElement
       ? event.target.closest<HTMLElement>(".jot-table-column-resize")
       : null;
@@ -1155,56 +1158,94 @@ export class TableGrid implements TablePreviewComponent {
     if (!Number.isSafeInteger(column) || column < 0 || column >= this.#layout.count) return;
     event.preventDefault();
     target.setPointerCapture?.(event.pointerId);
+    target.classList.add("is-resizing");
     this.#resizeDrag = {
       pointerId: event.pointerId,
       column,
       startX: event.clientX,
       startWidth: this.#layout.sizeAt(column),
+      sign: target.ownerDocument.defaultView?.getComputedStyle(this.#host).direction === "rtl" ? -1 : 1,
+      pending: this.#layout.sizeAt(column),
+      cancel: this.#layout.captureDivider(column),
+      moved: false,
       handle: target,
     };
     this.#host.ownerDocument.addEventListener("pointermove", this.#onResizePointerMove);
-    this.#host.ownerDocument.addEventListener("pointerup", this.#onResizePointerUp, { once: true });
+    this.#host.ownerDocument.addEventListener("pointerup", this.#onResizePointerUp);
+    this.#host.ownerDocument.addEventListener("pointercancel", this.#onResizePointerUp);
   };
 
   #resizeMove(event: PointerEvent): void {
     const drag = this.#resizeDrag;
     if (drag === undefined || event.pointerId !== drag.pointerId) return;
-    const direction = this.#host.ownerDocument.defaultView?.getComputedStyle(this.#host).direction;
-    const delta = (direction === "rtl" ? -1 : 1) * (event.clientX - drag.startX);
-    if (!this.#layout.setUserWidth(drag.column, drag.startWidth + delta)) return;
-    this.#applyMountedColumnWidths();
+    drag.pending = drag.startWidth + drag.sign * (event.clientX - drag.startX);
+    if (drag.frame !== undefined) return;
+    drag.frame = this.#host.ownerDocument.defaultView!.requestAnimationFrame(() => {
+      delete drag.frame;
+      if (drag.column < this.#layout.count) {
+        drag.moved = this.#layout.resizeDivider(drag.column, drag.pending) || drag.moved;
+      }
+    });
   }
 
   #resizeEnd(event?: PointerEvent): void {
     const drag = this.#resizeDrag;
-    if (drag === undefined || (event !== undefined && event.pointerId !== drag.pointerId)) return;
-    drag.handle.releasePointerCapture?.(drag.pointerId);
-    this.#host.ownerDocument.removeEventListener("pointermove", this.#onResizePointerMove);
-    this.#host.ownerDocument.removeEventListener("pointerup", this.#onResizePointerUp);
+    if (drag === undefined || (event && event.pointerId !== drag.pointerId)) return;
+    const doc = this.#host.ownerDocument;
+    if (drag.frame !== undefined) doc.defaultView?.cancelAnimationFrame(drag.frame);
     this.#resizeDrag = undefined;
+    drag.handle.classList.remove("is-resizing");
+    if (drag.handle.hasPointerCapture?.(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+    doc.removeEventListener("pointermove", this.#onResizePointerMove);
+    doc.removeEventListener("pointerup", this.#onResizePointerUp);
+    doc.removeEventListener("pointercancel", this.#onResizePointerUp);
+    if (drag.column >= this.#layout.count) return;
+    if (event?.type === "pointerup" && drag.frame !== undefined) {
+      drag.moved = this.#layout.resizeDivider(drag.column, drag.pending) || drag.moved;
+    }
+    if (!drag.moved) return;
+    if (event?.type === "pointerup" && this.#layout.sizeAt(drag.column) !== drag.startWidth) {
+      this.#layout.commitWidths();
+    } else drag.cancel();
   }
 
   #ensureResizeHandle(cell: HTMLElement, index: number): void {
-    if (!this.#layout.resizableColumns) return;
     let handle = cell.querySelector<HTMLElement>(".jot-table-column-resize");
+    if (!this.#layout.resizableColumns ||
+        (this.#layout.mode === "adaptive" && index === this.#layout.count - 1)) {
+      handle?.remove();
+      return;
+    }
     if (handle === null) {
       handle = cell.ownerDocument.createElement("span");
       handle.className = "jot-table-column-resize";
       handle.setAttribute("role", "separator");
+      handle.setAttribute("aria-orientation", "vertical");
       handle.tabIndex = 0;
+      const reset = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.#intrinsicPreferredWidths = undefined;
+        this.#layout.resetUserWidths();
+      };
+      handle.addEventListener("dblclick", reset);
       handle.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") return reset(event);
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        event.stopPropagation();
+        const column = Number((event.currentTarget as HTMLElement).dataset["jotColumnIndex"]);
         const delta = event.key === "ArrowLeft" ? -16 : 16;
         const direction = cell.ownerDocument.defaultView?.getComputedStyle(this.#host).direction;
         const signedDelta = direction === "rtl" ? -delta : delta;
-        if (this.#layout.setUserWidth(index, this.#layout.sizeAt(index) + signedDelta)) {
-          event.preventDefault();
-          this.#applyMountedColumnWidths();
+        if (this.#layout.resizeDivider(column, this.#layout.sizeAt(column) + signedDelta)) {
+          this.#layout.commitWidths();
         }
       });
       cell.append(handle);
     }
     handle.dataset["jotColumnIndex"] = String(index);
+    handle.setAttribute("aria-valuenow", String(Math.round(this.#layout.sizeAt(index))));
     editorI18nAt(this.#runtime.options.root).bind(handle, "aria-label", "Resize table column $1", index + 1);
   }
 
@@ -1214,7 +1255,7 @@ export class TableGrid implements TablePreviewComponent {
     )) {
       const index = Number(cell.dataset["jotColumnIndex"]);
       if (Number.isSafeInteger(index) && index >= 0 && index < this.#layout.count) {
-        cell.style.width = `${this.#layout.sizeAt(index)}px`;
+        setStyleProperty(cell, "width", `${this.#layout.sizeAt(index)}px`);
       }
     }
     this.#renderedColumnWindow = undefined;

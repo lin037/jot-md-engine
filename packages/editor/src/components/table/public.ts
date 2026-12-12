@@ -11,3 +11,5 @@ export {
   TABLE_TOOLBAR_ACTIONS,
   type TableToolbarOptions,
 } from "./toolbar.js";
+export type { TableWidthPreference, TableWidthStorage } from "./width-preferences.js";
+export type { TableLayoutOptions, TableLayoutIdentity, TableLayoutSnapshot } from "./layout.js";

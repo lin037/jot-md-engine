@@ -102,6 +102,7 @@ export class FoldedVirtualAxis extends VirtualAxis {
   setEstimate(index: number, pixels: number): boolean { return this.#base.setEstimate(this.physicalAt(index), pixels); }
   resetSize(index: number, estimate?: number): boolean { return this.#base.resetSize(this.physicalAt(index), estimate); }
   invalidate(): void { this.#base.invalidate(); this.#recalculate(); }
+  invalidateMeasurements(): void { this.#base.invalidateMeasurements(); }
   offsetAt(index: number): number {
     const physical = this.physicalAt(index);
     let low = 0, high = this.#hidden.length;

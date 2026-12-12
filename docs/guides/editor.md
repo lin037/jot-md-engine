@@ -50,6 +50,8 @@ In Live Preview, hover over an image and click the preview icon in its top-right
 
 Search operates directly on the Markdown source. In Live Preview, matches are highlighted in the rendered content when possible; if a match falls inside hidden syntax delimiters or raw formula markup, the block expands temporarily so you can see and edit it. All-match replacement (`Replace all`) is recorded as a single undo step. Search remains available in read-only mode.
 
+In Preview and Pretext, **Find** keeps the rendered view open. Enter and Shift+Enter move between matches without changing the editor selection. The current match is highlighted in the preview; if it has no matching display text, the containing node is marked instead. Use an editable mode to replace text.
+
 ### Customizing Shortcuts
 
 Each editor instance maintains an independent command registry. Customize or disable bindings at runtime:
@@ -90,23 +92,38 @@ Configure column sizing via `surface.table` (shared with Live Preview unless `li
 - `"adaptive"`: Distributes column widths to fit the container width.
 - `"fixed"`: Uses explicit widths provided by the host without automatic content measurement.
 
-Because Markdown files store only cell text and alignments, user-dragged column widths (`resizableColumns`) are editor layout metadata. To persist resized columns across file reopens, provide `resolveTableKey`, `onLayoutChange`, and `resolveColumnWidths` (numeric pixel values for pinned columns, `"auto"` for flexible columns):
+In adaptive mode, dragging an interior header divider redistributes space between the two adjacent columns. A grid wider than the viewport at minimum widths scrolls horizontally. Focus a divider and use the arrow keys to resize. Double-click it or press Enter to reset the table.
+
+Pass the return value below to `surface.table`. The host supplies the document identifier, table lookup and storage. This example uses localStorage.
 
 ```ts
-surface: {
-  table: {
-    mode: "adaptive",
-    resolveTableKey: ({ sourceRange, columnCount }) =>
-      `${sourceRange.from}:${columnCount}`,
-    onLayoutChange(snapshot) {
-      saveTableLayout(snapshot.tableId, snapshot.widths, snapshot.pinnedColumns);
-    },
-    resolveColumnWidths(tableId, columnCount) {
-      return loadTableLayout(tableId, columnCount); // e.g. [220, "auto", 140]
-    },
+import type { TableLayoutOptions, TableWidthStorage } from "@jot-md/editor/table";
+
+const storage: TableWidthStorage = {
+  load(key) {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
   },
+  save(key, preference) {
+    if (preference) localStorage.setItem(key, JSON.stringify(preference));
+    else localStorage.removeItem(key);
+  },
+};
+
+function tableOptions(documentKey: string, identify: (offset: number) => string | undefined): TableLayoutOptions {
+  return {
+    mode: "adaptive",
+    resolveTableKey({ sourceRange }) {
+      const table = identify(sourceRange.from);
+      return table && JSON.stringify(["table-v1", documentKey, table]);
+    },
+    widthStorage: storage,
+  };
 }
 ```
+
+Use the parsed document to implement `identify`, for example by fingerprinting the section and header. Return `undefined` for ambiguous matches to skip persistence. Offsets and runtime IDs alone can change across sessions. For async storage, preload preferences into memory, read synchronously in `load`, then queue writes in `save`.
+
+`TableWidthPreference` contains `columns`, a reference width `basis`, and sparse `widths` pairs of column index and CSS pixels. A positive basis scales the widths with the viewport. Zero preserves pixels. Storage receives completed pointer or keyboard adjustments and `null` on reset. Automatic measurement, scrolling and viewport changes never write preferences. The Markdown remains unchanged. Existing `resolveColumnWidths` accepts pixels or `"auto"`. `onLayoutChange` still reports full snapshots including automatic measurements.
 
 ## Focus Navigation
 

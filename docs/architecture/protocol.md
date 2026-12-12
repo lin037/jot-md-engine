@@ -51,3 +51,9 @@ Text confirmation is independent of syntax analysis. The Worker returns `transac
 - `AnalysisState` reports `"pending"` (with `confirmedRanges`), `"complete"`, `"cancelled"`, or `"failed"`.
 - Viewport hints reprioritize pending ranges around what the user is currently viewing.
 - Projections represent only the requested slice; source-backed render nodes carry `sourceRange` so the host slices text directly from its local copy. Both `generation` and `revision` must match before applying a projection patch.
+
+## Static document rendering
+
+Static rendering uses `syntax-children` and the source from the same revision. Source lines, quote lines, outlines, and unconfirmed `dirty-source` nodes belong to derived views. Ordinary syntax nodes use the shared DOM translator. Registered components use `MarkdownComponentDefinition.capabilities.static` to render tables, fences, and display math from confirmed models. Code block plugins opt in with `staticOutput` and retain the fence content on failure.
+
+When adding or changing syntax nodes, verify that static output preserves the semantics, children, and relevant attributes, including when nested. On `fenced-code` and `math-block`, `quoteDepth` records the confirmed number of enclosing quote prefixes in the physical content range. Logical source reading removes only those prefixes. Viewports, selections, pagination, fonts, and pixel dimensions belong to their respective hosts.

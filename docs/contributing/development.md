@@ -40,6 +40,7 @@ Run all commands from the repository root:
 | `pnpm run test:ts` | Enforce module dependency boundaries and run Node-based TypeScript tests |
 | `pnpm run test:browser` | Run Chromium end-to-end suites (`demo`, `interaction`, `layout`, `quote`) |
 | `pnpm run package:verify` | Build the package and check its exports and Worker in a clean project |
+| `pnpm run package:verify --browser` | Also test the installed static API and scroll continuity in headless Chromium; keeps a local tarball in `dist/jot-editor-candidate-*` without publishing |
 | `pnpm run benchmark` | Run production browser performance benchmarks |
 
 ## Targeted Tests & Diagnostics

@@ -1,10 +1,13 @@
 import { EditorDocumentSession } from "../../packages/editor/src/adapter/session.js";
 import {
-  booleanAttribute, imagePresentation, listLevelFromIndentColumns, numberAttribute, rangeAttribute, sanitizeUrl, stringAttribute, stringsAttribute,
+  booleanAttribute, imagePresentation, listLevelFromIndentColumns, numberAttribute, sanitizeUrl, stringAttribute, stringsAttribute,
 } from "../../packages/editor/src/components/common/dom-renderer.js";
 import type { DocumentId, RenderNode, TextRange } from "../../packages/editor-protocol/src/index.js";
+import { projectedSource } from "../../packages/editor/src/components/common/projected-source.js";
+import { tableLayoutEvidenceFromNode, type TableLayoutEvidence } from "../../packages/editor/src/components/table/layout.js";
 
 export interface ExportNode {
+  table?: { start: number; evidence: TableLayoutEvidence | undefined; widths?: readonly number[] };
   kind: string;
   children?: ExportNode[];
   text?: string;
@@ -114,13 +117,17 @@ export async function projectDocument(
         });
       });
     }
-    const slice = (range: TextRange) => source.slice(Number(range.from), Number(range.to));
+    const confirmed = session.adapter.text.text;
+    const slice = (range: TextRange) => confirmed.slice(Number(range.from), Number(range.to));
     function convert(node: RenderNode): ExportNode {
       const children = node.content.type === "structured" ? node.content.children.map(convert) : [];
-      const value = (): string => slice(rangeAttribute(node, "contentRange") ?? node.sourceRange);
+      const value = (): string => projectedSource(node, slice);
       switch (node.kind) {
         case "heading": return { kind: node.kind, level: numberAttribute(node, "level") ?? 1, children };
-        case "table": return { kind: node.kind, align: stringsAttribute(node, "alignments"), children };
+        case "table": return {
+          kind: node.kind, align: stringsAttribute(node, "alignments"), children,
+          table: { start: Number(node.sourceRange.from), evidence: tableLayoutEvidenceFromNode(node) },
+        };
         case "table-row": return { kind: node.kind, header: booleanAttribute(node, "header") === true, children };
         case "list-item": {
           const number = numberAttribute(node, "number");
@@ -165,7 +172,7 @@ export async function projectDocument(
       if (op === undefined) throw new Error("Engine did not return the requested export projection");
       for (const root of op.inserted) {
         while (sourceOffset < Number(root.sourceRange.from)) {
-          if (source.charCodeAt(sourceOffset++) === 10) sourceLine++;
+          if (confirmed.charCodeAt(sourceOffset++) === 10) sourceLine++;
         }
         if (root.kind === "blank-line") continue;
         nodes.push({ ...convert(root), line: sourceLine });

@@ -16,6 +16,8 @@ export interface MarkdownEditorPlugin {
 
 export interface PluginCodeBlockRenderer {
   readonly languages: readonly string[];
+  /** The rendered content can also be mounted in a static document. */
+  readonly staticOutput?: boolean;
   /** Larger source blocks retain ordinary, virtualized code rendering. */
   readonly maxSourceLength?: number;
   /** Re-render visible content when the host invalidates its layout/theme. */

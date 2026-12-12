@@ -1,3 +1,4 @@
+import type { ExportKind, ExportStage } from "./export-timing.js";
 import type { EditorTranslations } from "../../../packages/editor/src/component/index.js";
 
 export type DemoLocale = "zh-CN" | "en" | "zh-TW" | "ja";
@@ -434,6 +435,22 @@ export const editorTranslations: EditorTranslations = {
 };
 
 export interface DemoMessages {
+  readonly pdfPage: string;
+  readonly pdfPreview: string;
+  readonly pdfDownload: string;
+  readonly pdfBusy: string;
+  readonly pdfFailed: string;
+  readonly printWidths: string;
+  readonly printReset: string;
+  readonly printHint: string;
+  readonly printFull: string;
+  readonly importFont: string;
+  readonly fontFailed: string;
+  readonly exportColumnsTriple: string;
+  readonly exportColumnsQuad: string;
+  readonly printPrev: string;
+  readonly printNext: string;
+  readonly travel: string;
   readonly pageTitle: string;
   readonly navAriaLabel: string;
   readonly navShortcuts: string;
@@ -491,6 +508,15 @@ export interface DemoMessages {
   readonly styleCssInvalid: string;
   readonly styleTargets: readonly [string, string, string, string, string, string];
   readonly perfLoadLarge: string;
+  readonly perfExport: Record<ExportStage | ExportKind, string>;
+  readonly perfTrend: string;
+  readonly perfEmpty: string;
+  readonly perfWireLabel: string;
+  readonly perfWireHint: string;
+  readonly perfNodesLabel: string;
+  readonly perfNodesHint: string;
+  readonly perfBlocksLabel: string;
+  readonly perfBlocksHint: string;
   readonly perfConfirmLabel: string;
   readonly perfConfirmHint: string;
   readonly perfParseLabel: string;
@@ -561,6 +587,22 @@ export interface DemoMessages {
 
 export const demoCatalog: Record<DemoLocale, DemoMessages> = {
   "zh-CN": {
+    pdfPage: "页码",
+    pdfPreview: "预览 PDF",
+    pdfDownload: "下载 PDF",
+    pdfBusy: "正在本地生成 PDF，首次使用需加载排版引擎和字体…",
+    pdfFailed: "无法生成 PDF，请重试或使用浏览器打印。",
+    printWidths: "导出列宽",
+    printReset: "还原此表",
+    printHint: "拖动分隔点或使用方向键调整相邻列",
+    printFull: "草稿仅显示开头 · 加载全文",
+    importFont: "导入字体…",
+    fontFailed: "无法加载字体，请选择有效的 TTF 或 OTF 文件。",
+    exportColumnsTriple: "三栏",
+    exportColumnsQuad: "四栏",
+    printPrev: "上一页",
+    printNext: "下一页",
+    travel: "旅行手记",
     pageTitle: "Jot Markdown 编辑器",
     navAriaLabel: "工作台面板",
     navShortcuts: "快捷键",
@@ -623,6 +665,21 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCssInvalid: "请输入颜色类 CSS 声明（如 color: #108a76;）。已保留上次有效样式。",
     styleTargets: ["标题", "正文", "引用", "代码行", "表格单元格", "表格按钮"],
     perfLoadLarge: "加载 1 MiB 压力测试文档",
+    perfExport: {
+      draft: "最近草稿", pdf: "最近 PDF 预览",
+      projection: "文档解析与投影", mount: "草稿排版与媒体",
+      draftWait: "等待全文草稿", setup: "初始化与传输",
+      artwork: "图表与公式转图", fonts: "字体与排版引擎",
+      typeset: "PDF 排版", firstPage: "首页绘制",
+    },
+    perfTrend: "输入同步趋势",
+    perfEmpty: "编辑正文后显示最近 32 次同步耗时",
+    perfWireLabel: "编辑请求往返",
+    perfWireHint: "最近一次编辑请求从发出到收到回复的耗时，已包含在输入同步内。",
+    perfNodesLabel: "可见区投影节点",
+    perfNodesHint: "即时预览最近一次为可见区计算排版时访问的节点数，包含缓冲区。",
+    perfBlocksLabel: "变更块 / 总块数",
+    perfBlocksHint: "最近一次提供块统计的语法更新，显示变更的内容块数和全文块数。",
     perfConfirmLabel: "输入同步耗时",
     perfConfirmHint: "每次输入后，Wasm 引擎完成文档同步并可安全保存的耗时（ms）。显示「—」表示加载后尚未编辑。",
     perfParseLabel: "后台语法解析",
@@ -669,9 +726,9 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportColumns: "分栏",
     exportColumnsSingle: "单栏",
     exportColumnsDouble: "双栏",
-    exportPrint: "打印 / 保存 PDF",
-    exportPreviewCaption: "第 1 页预览",
-    exportPreviewAriaLabel: "导出文档首页预览",
+    exportPrint: "浏览器打印",
+    exportPreviewCaption: "排版草稿",
+    exportPreviewAriaLabel: "导出文档预览",
     exportReading: "正在读取文档…",
     exportUpdating: "正在更新预览…",
     exportPreviewFailed: "预览失败，请重新打开导出。",
@@ -680,7 +737,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportReady: (blocks, loaded, total, fallback) => {
       const media = total > 0 ? ` · ${loaded}/${total} 张图片/图表已就绪` : "";
       const miss = fallback > 0 ? ` · ${fallback} 项已回退显示` : "";
-      return `可打印 · ${blocks} 个内容块${media}${miss}`;
+      return `草稿就绪 · ${blocks} 个内容块${media}${miss}`;
     },
     shortcutsTitle: "快捷键设置",
     shortcutsClose: "关闭",
@@ -705,6 +762,22 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     defaultImageAlt: "图片",
   },
   en: {
+    pdfPage: "Page number",
+    pdfPreview: "Preview PDF",
+    pdfDownload: "Download PDF",
+    pdfBusy: "Generating PDF locally. The first run loads the typesetter and font…",
+    pdfFailed: "Could not prepare PDF. Retry or use browser print.",
+    printWidths: "Print column widths",
+    printReset: "Reset table",
+    printHint: "Drag a divider or use arrow keys to resize adjacent columns",
+    printFull: "Partial draft · Load full document",
+    importFont: "Import font…",
+    fontFailed: "Choose a valid TTF or OTF font file.",
+    exportColumnsTriple: "Three columns",
+    exportColumnsQuad: "Four columns",
+    printPrev: "Previous page",
+    printNext: "Next page",
+    travel: "Travel notes",
     pageTitle: "Jot Markdown Editor",
     navAriaLabel: "Workbench panels",
     navShortcuts: "Shortcuts",
@@ -767,6 +840,21 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCssInvalid: "Enter color CSS declarations (e.g. color: #108a76;). Kept the last valid style.",
     styleTargets: ["Heading", "Paragraph", "Block quote", "Code line", "Table cell", "Table button"],
     perfLoadLarge: "Load 1 MiB stress test doc",
+    perfExport: {
+      draft: "Last draft", pdf: "Last PDF preview",
+      projection: "Parse and project", mount: "Layout and media",
+      draftWait: "Wait for full draft", setup: "Setup and transfer",
+      artwork: "Artwork", fonts: "Fonts and engine",
+      typeset: "Typesetting", firstPage: "First page",
+    },
+    perfTrend: "Edit sync trend",
+    perfEmpty: "Edit to see up to 32 sync times",
+    perfWireLabel: "Edit round trip",
+    perfWireHint: "Time from sending the latest edit request to receiving its response. Included in edit sync.",
+    perfNodesLabel: "Viewport nodes",
+    perfNodesHint: "Nodes visited in the latest Live Preview layout, including the viewport buffer.",
+    perfBlocksLabel: "Changed / total blocks",
+    perfBlocksHint: "Changed and total document blocks from the latest syntax update with block counts.",
     perfConfirmLabel: "Edit sync latency",
     perfConfirmHint: "Time from your input until the Wasm engine syncs the Markdown text and makes it safe to save. “—” means no edits yet.",
     perfParseLabel: "Background parse",
@@ -813,9 +901,9 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportColumns: "Columns",
     exportColumnsSingle: "Single",
     exportColumnsDouble: "Two columns",
-    exportPrint: "Print / Save PDF",
-    exportPreviewCaption: "Page 1 preview",
-    exportPreviewAriaLabel: "First page export preview",
+    exportPrint: "Browser print",
+    exportPreviewCaption: "Layout draft",
+    exportPreviewAriaLabel: "Document preview",
     exportReading: "Reading document…",
     exportUpdating: "Updating preview…",
     exportPreviewFailed: "Preview failed. Please reopen Export.",
@@ -824,7 +912,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportReady: (blocks, loaded, total, fallback) => {
       const media = total > 0 ? ` · ${loaded}/${total} media ready` : "";
       const miss = fallback > 0 ? ` · ${fallback} fallback` : "";
-      return `Ready to print · ${blocks} blocks${media}${miss}`;
+      return `Draft ready · ${blocks} blocks${media}${miss}`;
     },
     shortcutsTitle: "Keyboard shortcuts",
     shortcutsClose: "Close",
@@ -849,6 +937,22 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     defaultImageAlt: "Image",
   },
   "zh-TW": {
+    pdfPage: "頁碼",
+    pdfPreview: "預覽 PDF",
+    pdfDownload: "下載 PDF",
+    pdfBusy: "正在本機產生 PDF，首次使用需載入排版引擎與字型…",
+    pdfFailed: "無法產生 PDF，請重試或使用瀏覽器列印。",
+    printWidths: "匯出欄寬",
+    printReset: "還原此表",
+    printHint: "拖動分隔點或使用方向鍵調整相鄰欄",
+    printFull: "草稿僅顯示開頭 · 載入全文",
+    importFont: "匯入字型…",
+    fontFailed: "請選擇有效的 TTF 或 OTF 字型檔案。",
+    exportColumnsTriple: "三欄",
+    exportColumnsQuad: "四欄",
+    printPrev: "上一頁",
+    printNext: "下一頁",
+    travel: "旅行手記",
     pageTitle: "Jot Markdown 編輯器",
     navAriaLabel: "工作區面板",
     navShortcuts: "快捷鍵",
@@ -911,6 +1015,21 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCssInvalid: "請輸入色彩類 CSS 宣告（例如 color: #108a76;）。已保留上次有效樣式。",
     styleTargets: ["標題", "內文", "引言", "程式碼行", "表格儲存格", "表格按鈕"],
     perfLoadLarge: "載入 1 MiB 壓力測試文件",
+    perfExport: {
+      draft: "最近草稿", pdf: "最近 PDF 預覽",
+      projection: "文件解析與投影", mount: "草稿排版與媒體",
+      draftWait: "等待全文草稿", setup: "初始化與傳輸",
+      artwork: "圖表與公式轉圖", fonts: "字型與排版引擎",
+      typeset: "PDF 排版", firstPage: "首頁繪製",
+    },
+    perfTrend: "輸入同步趨勢",
+    perfEmpty: "編輯正文後顯示最近 32 次同步耗時",
+    perfWireLabel: "編輯請求往返",
+    perfWireHint: "最近一次編輯請求從發出到收到回覆的耗時，已包含在輸入同步內。",
+    perfNodesLabel: "可見區投影節點",
+    perfNodesHint: "即時預覽最近一次為可見區計算排版時走訪的節點數，包含緩衝區。",
+    perfBlocksLabel: "變更區塊 / 總數",
+    perfBlocksHint: "最近一次含區塊統計的語法更新，顯示變更區塊數和全文區塊數。",
     perfConfirmLabel: "輸入同步耗時",
     perfConfirmHint: "每次輸入後，Wasm 引擎完成文件同步並可安全儲存的耗時（ms）。顯示「—」表示載入後尚未編輯。",
     perfParseLabel: "背景語法解析",
@@ -957,9 +1076,9 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportColumns: "分欄",
     exportColumnsSingle: "單欄",
     exportColumnsDouble: "雙欄",
-    exportPrint: "列印 / 儲存 PDF",
-    exportPreviewCaption: "第 1 頁預覽",
-    exportPreviewAriaLabel: "匯出文件首頁預覽",
+    exportPrint: "瀏覽器列印",
+    exportPreviewCaption: "排版草稿",
+    exportPreviewAriaLabel: "匯出文件預覽",
     exportReading: "正在讀取文件…",
     exportUpdating: "正在更新預覽…",
     exportPreviewFailed: "預覽失敗，請重新開啟匯出。",
@@ -968,7 +1087,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportReady: (blocks, loaded, total, fallback) => {
       const media = total > 0 ? ` · ${loaded}/${total} 張圖片/圖表已就緒` : "";
       const miss = fallback > 0 ? ` · ${fallback} 項已改用替代顯示` : "";
-      return `可列印 · ${blocks} 個內容區塊${media}${miss}`;
+      return `草稿就緒 · ${blocks} 個內容區塊${media}${miss}`;
     },
     shortcutsTitle: "快捷鍵設定",
     shortcutsClose: "關閉",
@@ -993,6 +1112,22 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     defaultImageAlt: "圖片",
   },
   ja: {
+    pdfPage: "ページ番号",
+    pdfPreview: "PDF プレビュー",
+    pdfDownload: "PDF をダウンロード",
+    pdfBusy: "PDF を作成中。初回は組版エンジンとフォントを読み込みます…",
+    pdfFailed: "PDF を作成できません。再試行するかブラウザーで印刷してください。",
+    printWidths: "出力時の列幅",
+    printReset: "表をリセット",
+    printHint: "境界をドラッグするか矢印キーで隣の列幅を調整",
+    printFull: "冒頭のみ表示中 · 全文を読み込む",
+    importFont: "フォントを追加…",
+    fontFailed: "有効な TTF または OTF を選択してください。",
+    exportColumnsTriple: "3 段組",
+    exportColumnsQuad: "4 段組",
+    printPrev: "前のページ",
+    printNext: "次のページ",
+    travel: "旅行記",
     pageTitle: "Jot Markdown エディター",
     navAriaLabel: "ワークベンチパネル",
     navShortcuts: "ショートカット",
@@ -1055,6 +1190,21 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     styleCssInvalid: "色に関する CSS 宣言を入力してください（例: color: #108a76;）。直前の有効なスタイルを維持しました。",
     styleTargets: ["見出し", "本文", "引用", "コード行", "テーブルセル", "テーブルボタン"],
     perfLoadLarge: "1 MiB 負荷テスト文書を読み込む",
+    perfExport: {
+      draft: "直近の下書き", pdf: "直近の PDF プレビュー",
+      projection: "解析と投影", mount: "配置とメディア",
+      draftWait: "全文の準備待ち", setup: "初期化と転送",
+      artwork: "図表と数式の画像化", fonts: "フォントとエンジン",
+      typeset: "PDF 組版", firstPage: "先頭ページ描画",
+    },
+    perfTrend: "入力同期の推移",
+    perfEmpty: "編集すると直近32回の同期時間を表示",
+    perfWireLabel: "編集リクエスト往復",
+    perfWireHint: "直近の編集リクエストの送信から応答まで。入力同期時間に含まれます。",
+    perfNodesLabel: "表示領域のノード",
+    perfNodesHint: "ライブプレビューの直近のレイアウトで参照したノード数。表示領域の前後も含みます。",
+    perfBlocksLabel: "変更 / 全ブロック",
+    perfBlocksHint: "ブロック統計を含む直近の構文更新における変更数と総数。",
     perfConfirmLabel: "入力同期レイテンシ",
     perfConfirmHint: "入力後、Wasm エンジンが本文を同期して保存可能になるまでの時間（ms）です。「—」はまだ編集していない状態です。",
     perfParseLabel: "バックグラウンド構文解析",
@@ -1101,9 +1251,9 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportColumns: "段組",
     exportColumnsSingle: "1 段組",
     exportColumnsDouble: "2 段組",
-    exportPrint: "印刷 / PDF 保存",
-    exportPreviewCaption: "1 ページ目プレビュー",
-    exportPreviewAriaLabel: "エクスポート先頭ページプレビュー",
+    exportPrint: "ブラウザーで印刷",
+    exportPreviewCaption: "レイアウト案",
+    exportPreviewAriaLabel: "文書プレビュー",
     exportReading: "ドキュメントを読み込み中…",
     exportUpdating: "プレビューを更新中…",
     exportPreviewFailed: "プレビューに失敗しました。再度開いてください。",
@@ -1112,7 +1262,7 @@ export const demoCatalog: Record<DemoLocale, DemoMessages> = {
     exportReady: (blocks, loaded, total, fallback) => {
       const media = total > 0 ? ` · 画像/図表 ${loaded}/${total} 件準備完了` : "";
       const miss = fallback > 0 ? ` · ${fallback} 件代替表示` : "";
-      return `印刷可能 · ${blocks} ブロック${media}${miss}`;
+      return `下書きの準備完了 · ${blocks} ブロック${media}${miss}`;
     },
     shortcutsTitle: "ショートカット設定",
     shortcutsClose: "閉じる",

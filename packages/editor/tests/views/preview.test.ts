@@ -33,6 +33,12 @@ function virtual_axis_splices_preserve_only_unaffected_measurements(): void {
   equal(axis.sizeAt(1), 20);
   equal(axis.isMeasured(1), false);
   equal(axis.sizeAt(2), 20);
+  axis.invalidateMeasurements();
+  equal(axis.sizeAt(4), 70);
+  equal(axis.offsetAt(5), 150);
+  equal(axis.isMeasured(4), false);
+  axis.setSize(4, 60);
+  equal(axis.offsetAt(5), 140);
   axis.invalidate();
   equal(axis.sizeAt(4), 20);
   equal(axis.isMeasured(4), false);

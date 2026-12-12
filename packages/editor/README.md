@@ -16,6 +16,8 @@ A framework-neutral, Rust/WebAssembly-powered Markdown editor component for the 
 - [Internationalization (i18n)](#internationalization-i18n)
 - [Multi-Tab History](#multi-tab-history)
 - [Styling & Layout](#styling--layout)
+- [Table widths](#table-widths)
+- [Static Document Rendering](#static-document-rendering)
 - [Events & Subpath Exports](#events--subpath-exports)
 - [Troubleshooting](#troubleshooting)
 
@@ -179,6 +181,7 @@ export function NoteEditor({ id, initialSource }: { id: string; initialSource: s
 | `preview` | Read-only virtualized Markdown preview. |
 | `pretext` | Diagnostic layout view rendering estimated block heights prior to DOM measurement. |
 
+- For a text file, use `{ mode: "source", plainTextSource: true }`. CodeMirror skips Markdown highlighting, list continuation, fence completion and image paste conversion in source mode. Switching to Live Preview restores Markdown editing. Search, undo and the shared document session stay available. Explicit formatting commands still insert Markdown.
 - **Switch modes**: `await editor.setMode("live-preview")` (or `await editor.setSurfaceMode("pretext")` in `split` mode).
 - **Lock editing**:
   - `editor.setReadOnly(true)` (or `input: { readOnly: true }`) keeps the CodeMirror selection/search active while blocking edits; `editor.canEdit` reflects whether the editor is currently editable.
@@ -390,9 +393,35 @@ await editor.setTheme({
 });
 ```
 
+Set `--jot-motion-control`, `--jot-motion-popup` and `--jot-motion-easing` on the mount element to tune [toolbar motion](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md#motion). Use `0ms` to disable a duration. The editor respects reduced motion.
+
 Syntax highlighting is built in and uses the code fence's language label. Set CSS variables such as `--jot-syntax-keyword` on the editor mount element to customize the shared palette. See [syntax highlighting colors](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md#syntax-highlighting-colors).
 
 Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line height, and padding so that off-screen height estimation stays aligned with rendered DOM lines. After loading custom web fonts, call `await editor.invalidateLayout()`. See [Theming & Layout](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/theming.md) for all CSS variables and selectors.
+
+## Table widths
+
+Set `surface.table.mode` to `"adaptive"` for content-aware sizing and paired divider dragging. Use `resolveTableKey` with `widthStorage` to persist manual overrides in a host-selected store. The public types `TableLayoutOptions`, `TableWidthPreference` and `TableWidthStorage` are exported from `@jot-md/editor/table`. See the [localStorage example](https://github.com/lin037/jot-md-engine/blob/main/docs/guides/editor.md#tables).
+
+## Static Document Rendering
+
+Use `StaticDocumentRenderer` from `@jot-md/editor/render` to render a document without mounting an interactive editor. Pass fully expanded projection nodes (no deferred children), and use the normalized source from the **same confirmed revision**. `mount(node)` returns an element; append the elements to `root` in document order. Connect `root` to the document at the intended width and apply the host's styles before calling `prepare(signal)`.
+
+To carry manual widths into a static preview, supply the same document-scoped key strategy and preloaded values used by `surface.table`. Resolve keys against the snapshot being printed. Worker-local node IDs can differ between projections.
+
+```ts
+const renderer = new StaticDocumentRenderer({
+  root, source,
+  table: { resolveTableKey, widthStorage: { load: key => preferences.get(key) } },
+});
+```
+
+The renderer reads each preference at mount and never writes it. A positive `basis` scales manual widths to the page. Automatic columns absorb the remaining space first. Unresolvable keys, unavailable storage, invalid overrides and changed column counts use automatic sizing. Call `layout()` after changing paper width. Mount a new snapshot to pick up new preferences. Static adapters can return a write callback from their `onLayout` measurement so every table is measured before any column styles change.
+
+- `prepare(signal)` measures layout, waits for registered code highlighting, static code-block plugins, and the document's current `fonts.ready`, then measures again. It is best-effort: if a plugin fails, its source stays readable and the block has `data-jot-static-fallback`.
+- `prepare` does not wait for image load/decode, fonts requested later, or async updates started by `renderMath`. Use `createKaTeXRenderer()` and load `@jot-md/editor/math.css` for synchronous formula DOM. The host waits for any other resources it needs and owns pagination, printing, and capture.
+- `layout()` only remeasures the mounted DOM. `refreshDiagrams(signal)` reruns plugins that opt in with `staticOutput: true`; it does not remeasure or wait for other resources. If width changes, call `layout()` and refresh diagrams if needed.
+- `prepare` and `refreshDiagrams` reject promptly with `signal.reason` on abort, even if a plugin is still pending. Abort does not undo work already applied. The renderer ignores late results from the cancelled call; plugins should honor `signal` and return a detached node instead of mutating the mounted block. Cancel the previous call before starting a replacement.
 
 ## Events & Subpath Exports
 
@@ -403,6 +432,8 @@ Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line heigh
 | Local input transactions | `input.onInputTransaction` |
 | Session effects & diagnostics | `editor.subscribe(...)`, `editor.events.subscribe(...)`, `observability.onOperation` |
 | Table programmatic edits & widths | `editor.insertTable()`, `editor.replaceTableCell()`, `editor.setTableColumnWidth()`, `editor.resetTableLayout()` |
+
+For a metrics panel, set `observability: { detail: "summary", maxOperations: 64 }`. The default is `"full"` with 200 operations. Summary traces keep IDs, timings, counts and the latest analysis state. They omit raw edits, document patches and stage details, leave the patch and update arrays empty, and keep only the latest render and analysis stages per operation. The setting applies to live operation callbacks and `editor.events.snapshot`. It leaves document change events and undo history intact.
 
 <details>
 <summary>All package subpath exports</summary>
@@ -419,7 +450,8 @@ Always use `theme.layout` or `editor.setLayoutStyle()` for font size, line heigh
 | `@jot-md/editor/mermaid/elk` | `adaptiveFlowcharts` preset and lazy `loadMermaid` loader |
 | `@jot-md/editor/math` · `/math/lazy` | `createKaTeXRenderer`, `createLazyKaTeXRenderer` |
 | `@jot-md/editor/component` · `/commands` · `/table` | Component, command registry, and table command exports |
-| `@jot-md/editor/adapter` · `/source` · `/preview` · `/render` · `/observability` | Low-level session, hosts, runtime, and telemetry |
+| `@jot-md/editor/render` | `StaticDocumentRenderer` and low-level DOM rendering |
+| `@jot-md/editor/adapter` · `/source` · `/preview` · `/observability` | Low-level session, hosts, and telemetry |
 | `@jot-md/editor/styles.css` · `/core.css` · `/math.css` | Stylesheets |
 
 </details>

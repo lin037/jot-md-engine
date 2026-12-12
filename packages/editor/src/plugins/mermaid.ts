@@ -11,6 +11,7 @@ export interface MermaidLibrary {
     readonly maxTextSize: number;
     readonly maxEdges: number;
     readonly theme: MermaidTheme;
+    readonly htmlLabels?: boolean;
     readonly themeVariables?: MermaidThemeVariables;
     readonly layout?: "elk" | typeof adaptiveFlowchart;
     readonly flowchart?: {
@@ -76,6 +77,7 @@ export function createMermaidPlugin(options: MermaidPluginOptions): MarkdownEdit
     ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
     codeBlocks: [{
       languages: ["mermaid"],
+      staticOutput: true,
       maxSourceLength,
       rerenderOnLayout: true,
       render({ source, document, element: host, signal, nodeId, cacheScope, invalidateLayout }) {

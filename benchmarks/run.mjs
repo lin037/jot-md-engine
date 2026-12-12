@@ -22,14 +22,16 @@ const { values } = parseArgs({
 const lifecycleScenarios = ["first-edit", "switch-document", "switch-back"];
 const scenarios = ["open", ...lifecycleScenarios, "typing", "replace", "scroll", "paste-paragraph", "find-next", "undo", "redo", "insert", "paste", "drop", "cursor-insert"];
 const stressScenarios = ["replace-all-fences", "replace-all-text", "replace-all-dense"];
-const supported = [...scenarios, ...stressScenarios];
+const supported = [...scenarios, ...stressScenarios, "static-tables"];
 if (values.scenario !== undefined) assert(supported.includes(values.scenario), `--scenario must be one of ${supported.join(", ")}`);
 const samples = Number(values.samples);
 const bytes = Number(values.bytes);
 assert(Number.isSafeInteger(samples) && samples > 0, "--samples must be a positive integer");
 assert(Number.isSafeInteger(bytes) && bytes >= 16384, "--bytes must be at least 16384");
 const output = resolve(values.output);
-const { source, sections } = values.scenario === "replace-all-dense"
+const { source, sections } = values.scenario === "static-tables"
+  ? { source: ("| Key | Explanation |\n| --- | --- |\n| A | " + "多语言正文和 inline code ".repeat(12) + " |\n\n").repeat(200), sections: 200 }
+  : values.scenario === "replace-all-dense"
   ? { source: "a".repeat(bytes), sections: 0 } : largeInputFixture(bytes);
 if (!values["no-build"]) {
   const build = spawnSync("pnpm", ["run", "benchmark:build"], { stdio: "inherit", shell: process.platform === "win32" });
@@ -55,7 +57,7 @@ const report = {
     vite: JSON.parse(readFileSync("node_modules/vite/package.json", "utf8")).version,
     wasmSha256: sha256(readFileSync(resolve(assets, wasm[0]))),
   },
-  input: { requestedBytes: bytes, bytes: Buffer.byteLength(source), utf16: source.length, sections, sha256: sha256(source) },
+  input: { requestedBytes: values.scenario === "static-tables" ? undefined : bytes, bytes: Buffer.byteLength(source), utf16: source.length, sections, sha256: sha256(source) },
   samples,
   warmupsPerScenario: 1,
   scenarios: [],
@@ -85,6 +87,15 @@ try {
     const scenario = { name, measurements: [] };
     report.scenarios.push(scenario);
     for (let i = 0; i <= samples; i++) {
+      if (name === "static-tables") {
+        const timing = await client.evaluate("benchmark.staticTables(fixture)");
+        assert.equal(timing.tables, sections);
+        for (const key of ["layoutMs", "repeatMs", "resizeMs"]) {
+          assert(Number.isFinite(timing[key]) && timing[key] >= 0, key);
+        }
+        if (i > 0) scenario.measurements.push(timing);
+        continue;
+      }
       await client.evaluate(`benchmark.prepare(${JSON.stringify(name)}, fixture)`);
       const start = performance.now();
       let lifecycleTiming;
@@ -150,6 +161,7 @@ function summarize(values) {
   const mid = Math.floor(sorted.length / 2);
   return {
     median: sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2,
+    p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
     max: sorted.at(-1),
   };
 }

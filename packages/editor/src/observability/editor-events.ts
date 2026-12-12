@@ -84,6 +84,8 @@ export interface EditorOperationTrace {
 
 export interface EditorEventObserverOptions {
   readonly maxOperations?: number;
+  /** Summary keeps timings, IDs, current analysis state and counts, omitting text and patch payloads. */
+  readonly detail?: "full" | "summary";
   readonly onOperation?: (operation: EditorOperationTrace) => void;
   readonly onError?: (error: unknown) => void;
   /** 可注入的单调时钟，用于确定性测试和非浏览器宿主。 */
@@ -116,6 +118,7 @@ interface MutableOperation {
 /** 按身份聚合组件输入、wire 消息和已接受的 effect。 */
 export class EditorEventObserver {
   readonly #maxOperations: number;
+  readonly #full: boolean;
   readonly #onOperation: ((operation: EditorOperationTrace) => void) | undefined;
   readonly #onError: ((error: unknown) => void) | undefined;
   readonly #clock: () => number;
@@ -131,6 +134,7 @@ export class EditorEventObserver {
   #disposed = false;
 
   constructor(options: EditorEventObserverOptions = {}) {
+    this.#full = options.detail !== "summary";
     this.#maxOperations = Math.max(1, options.maxOperations ?? 200);
     this.#onOperation = options.onOperation;
     this.#onError = options.onError;
@@ -175,7 +179,7 @@ export class EditorEventObserver {
     operation.correlationId = correlationId;
     operation.inputVersion = event.version;
     operation.origin = event.origin;
-    operation.edits = event.edits;
+    if (this.#full) operation.edits = event.edits;
     operation.metrics = {
       ...operation.metrics,
       ...editMetrics(event.edits),
@@ -204,7 +208,7 @@ export class EditorEventObserver {
         operation.transactionId = body.transaction.id;
         operation.origin = body.transaction.origin;
         operation.baseRevision = body.transaction.baseRevision;
-        operation.edits ??= body.transaction.edits;
+        if (this.#full) operation.edits ??= body.transaction.edits;
         operation.metrics = {
           ...editMetrics(body.transaction.edits),
           ...operation.metrics,
@@ -379,7 +383,7 @@ export class EditorEventObserver {
     operation.transactionId = patch.transactionId;
     operation.baseRevision = patch.baseRevision;
     operation.revision = patch.revision;
-    operation.documentPatch = patch;
+    if (this.#full) operation.documentPatch = patch;
     operation.metrics = {
       ...operation.metrics,
       ...(patch.syntax?.changedBlocks === undefined
@@ -398,7 +402,7 @@ export class EditorEventObserver {
     update: AnalysisUpdate,
     addStage: boolean,
   ): void {
-    if (!operation.analysisUpdates.some((candidate) => candidate.sequence === update.sequence)) {
+    if (this.#full && !operation.analysisUpdates.some((candidate) => candidate.sequence === update.sequence)) {
       operation.analysisUpdates.push(update);
     }
     operation.metrics = {
@@ -411,6 +415,7 @@ export class EditorEventObserver {
         : { totalBlocks: update.syntax.totalBlocks }),
       engineElapsedMicros: update.metrics.elapsedMicros,
     };
+    operation.revision ??= update.targetRevision;
     this.#revisionToOperation.set(Number(update.targetRevision), operation.id);
     if (addStage) {
       const now = this.#clock();
@@ -426,7 +431,7 @@ export class EditorEventObserver {
     patch: RenderPatch,
     addStage: boolean,
   ): void {
-    if (!operation.renderPatches.some((candidate) =>
+    if (this.#full && !operation.renderPatches.some((candidate) =>
       candidate.documentRevision === patch.documentRevision &&
       candidate.viewRevision === patch.viewRevision &&
       candidate.operations === patch.operations
@@ -441,6 +446,7 @@ export class EditorEventObserver {
         0,
       ),
     };
+    operation.revision ??= patch.documentRevision;
     this.#revisionToOperation.set(Number(patch.documentRevision), operation.id);
     if (addStage) {
       const now = this.#clock();
@@ -501,17 +507,24 @@ export class EditorEventObserver {
     summary: string,
     options: { readonly requestId?: number; readonly detail?: unknown } = {},
   ): void {
+    // A single revision can be remeasured many times while scrolling.
+    if (!this.#full && (kind === "render" || kind === "analysis")) {
+      const previous = operation.stages.findIndex(stage => stage.kind === kind);
+      if (previous >= 0) operation.stages.splice(previous, 1);
+    }
     operation.stages.push({
       kind,
       atMs: now,
       elapsedMs: now - operation.startedAtMs,
       summary,
       ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
-      ...(options.detail === undefined ? {} : { detail: options.detail }),
+      ...(!this.#full || options.detail === undefined ? {} : { detail: options.detail }),
     });
   }
 
   #emit(operation: MutableOperation): void {
+    // History stays available through snapshot even with no live subscribers.
+    if (!this.#onOperation && !this.#listeners.size) return;
     const snapshot = freezeOperation(operation);
     try {
       this.#onOperation?.(snapshot);
@@ -536,7 +549,7 @@ export class EditorEventObserver {
       if (operation?.transactionId !== undefined) {
         this.#transactionToOperation.delete(operation.transactionId);
       }
-      if (operation?.revision !== undefined) {
+      if (operation?.revision !== undefined && this.#revisionToOperation.get(Number(operation.revision)) === id) {
         this.#revisionToOperation.delete(Number(operation.revision));
       }
       for (const requestId of operation?.requestIds ?? []) {

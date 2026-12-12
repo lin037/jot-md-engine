@@ -5,6 +5,8 @@ export const EDITOR_SURFACE_CSS = `
 ${SOURCE_HIGHLIGHT_CSS}
 .jot-editor-content,.jot-live-preview-content{--jot-heading-1-font-size:1.714286em;--jot-heading-2-font-size:1.428571em;--jot-heading-3-font-size:1.285714em;--jot-heading-4-font-size:1.142857em;--jot-heading-5-font-size:1em;--jot-heading-6-font-size:1em}
 .jot-editor-surface{position:relative;box-sizing:border-box;min-width:0;min-height:0;overflow:auto;contain:layout style;overflow-anchor:none}
+.jot-editor-surface ::highlight(jot-preview-search-current){background-color:var(--jot-search-match-selected,#ffbe4988)}
+.jot-editor-surface [data-jot-preview-search-current]{box-shadow:inset 0 0 0 2px var(--jot-search-match-selected,#ffbe49cc)}
 .jot-editor-content{position:relative;display:flex;flex-direction:column;min-height:100%;box-sizing:border-box;
   overflow-wrap:anywhere;word-break:break-word;
   --jot-block-gap-half:0px;--jot-live-preview-block-gap:0px;--jot-boundary-width:0px;
@@ -222,6 +224,7 @@ ${SOURCE_HIGHLIGHT_CSS}
 .jot-table-grid-header .jot-table-cell,.jot-table-row--header .jot-table-cell{font-weight:650;background:var(--jot-background,Canvas);position:relative}
 .jot-table-cell--empty{min-height:1.7rem;background:color-mix(in srgb,currentColor 2%,transparent)}
 .jot-table-column-resize{position:absolute;z-index:2;inset-block:0;inset-inline-end:-3px;width:7px;cursor:col-resize;touch-action:none}
+.jot-table-column-resize:is(:hover,.is-resizing)::after{content:"";position:absolute;inset-block:0;inset-inline:2px;background:var(--jot-accent,Highlight)}
 .jot-table-column-resize:focus-visible{outline:2px solid currentColor;outline-offset:-1px;background:color-mix(in srgb,currentColor 18%,transparent)}
 .jot-table-cell[data-align=left]{text-align:left}.jot-table-cell[data-align=center]{text-align:center}
 .jot-table-cell[data-align=right]{text-align:right}

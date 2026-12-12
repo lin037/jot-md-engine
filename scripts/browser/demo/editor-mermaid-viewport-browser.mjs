@@ -131,7 +131,10 @@ try {
   })()`);
   await waitForEvaluation(client, `document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`, 60_000);
   const nodeFill = `getComputedStyle(document.querySelector('.jot-mermaid[data-jot-mermaid-theme="base"] .node rect')).fill`;
-  assert.equal(await client.evaluate(nodeFill), 'rgb(232, 240, 232)', 'the light chart uses the Demo palette');
+  // The insert control and diagram nodes share the host's --control-hover token.
+  const palette = "getComputedStyle(document.querySelector('#insert')).backgroundColor";
+  const light = await client.evaluate(palette);
+  assert.equal(await client.evaluate(nodeFill), light, 'the light chart uses the Demo palette');
   await client.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
   const initial = await client.evaluate(`({samples:pageSamples,stages:stageEvents,calls:renderCalls,source:document.querySelector('.cm-content').cmTile.root.view.state.doc.toString()})`);
   evidence.push({ case: 'diagram-render', ...initial });
@@ -175,7 +178,8 @@ try {
   const pageScroll = await client.evaluate(`(()=>{window.extraPage=document.createElement('div');extraPage.style.height='240px';extraPage.textContent='page overflow fixture';document.body.append(extraPage);const e=document.scrollingElement,hasOverflow=e.scrollHeight>e.clientHeight;window.scrollTo(0,100);window.pageSamples=[];samplePage('scroll-baseline');return{hasOverflow,top:e.scrollTop,height:e.scrollHeight,left:document.querySelector('#editor-root').getBoundingClientRect().left}})()`);
   assert(pageScroll.hasOverflow && pageScroll.top > 0, 'genuine page overflow remains scrollable');
   await client.evaluate(`document.querySelector('#theme').click()`);
-  await waitForEvaluation(client, `document.querySelector('.jot-mermaid .node rect') && ${nodeFill}==='rgb(46, 70, 58)' && ${production ? "stageEvents.filter(event=>event.stage && event.connected).length>=2" : "renderCalls.length>=2"}`, 60_000);
+  assert.notEqual(await client.evaluate(palette), light, 'theme switch changes the Demo palette');
+  await waitForEvaluation(client, `document.querySelector('.jot-mermaid .node rect') && ${nodeFill}===${palette} && ${production ? "stageEvents.filter(event=>event.stage && event.connected).length>=2" : "renderCalls.length>=2"}`, 60_000);
   const scrollingRender = await client.evaluate(`({samples:pageSamples,calls:renderCalls.length,top:document.scrollingElement.scrollTop})`);
   assert(scrollingRender.samples.every((sample) => sample.height === pageScroll.height && Math.abs(sample.left - pageScroll.left) < 1), 'an existing page scrollbar remains stable during a new diagram render');
   assert(scrollingRender.samples.every((sample) => sample.scrollTop === pageScroll.top), 'diagram rendering does not temporarily move the page');
