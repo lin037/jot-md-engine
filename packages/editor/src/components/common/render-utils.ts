@@ -205,15 +205,6 @@ export function pretextContentSignature(node: RenderNode): string {
   ].join("/")).join(",")}`;
 }
 
-export function isAtScrollEnd(element: HTMLElement, tolerance = 2): boolean {
-  const maximum = element.scrollHeight - element.clientHeight;
-  return maximum > tolerance && maximum - element.scrollTop <= tolerance;
-}
-
-export function scrollElementToEnd(element: HTMLElement): void {
-  element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
-}
-
 export function cssPixels(value: string | undefined): number {
   const parsed = Number.parseFloat(value ?? "");
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;

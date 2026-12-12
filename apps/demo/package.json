@@ -4,9 +4,19 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@expo-google-fonts/jetbrains-mono": "0.4.1",
+    "@expo-google-fonts/lora": "0.4.2",
+    "@expo-google-fonts/noto-emoji": "0.4.8",
+    "@expo-google-fonts/noto-sans-arabic": "0.4.3",
+    "@expo-google-fonts/noto-sans-hebrew": "0.4.1",
+    "@expo-google-fonts/noto-sans-sc": "0.4.4",
+    "@expo-google-fonts/noto-serif-sc": "0.4.4",
     "@mermaid-js/layout-elk": "0.2.3",
+    "@myriaddreamin/typst-ts-web-compiler": "0.6.0",
     "elkjs": "^0.9.3",
+    "html-to-image": "1.11.13",
     "katex": "^0.18.1",
-    "mermaid": "^11.17.2"
+    "mermaid": "^11.17.2",
+    "pdfjs-dist": "6.5.438"
   }
 }

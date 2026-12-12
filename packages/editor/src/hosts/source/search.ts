@@ -16,17 +16,17 @@ import {
 } from "@codemirror/search";
 import { redo, undo } from "@codemirror/commands";
 import { EditorView, runScopeHandlers, type Command, type Panel, type ViewUpdate } from "@codemirror/view";
-import { EditorSelection, Transaction, type Extension } from "@codemirror/state";
+import { EditorSelection, StateEffect, StateField, Transaction, type Extension } from "@codemirror/state";
 import {
   chunkMayContainMatch,
-  hasNoSearchCandidate,
+  canScanSearchChunks,
+  findSearchMatch,
   isKnownSearchMiss,
   unquoteSearchText,
   scheduleIncrementalSearch,
   type SearchMatchRange,
 } from "../shared/search-engine.js";
 import { sameSearchPattern } from "../shared/search-pattern.js";
-import { sourceSnapshot } from "../shared/source-snapshot.js";
 
 /** 大文档下合并高频搜索输入的防抖阈值（UTF-16 长度与毫秒）。 */
 const LARGE_DOC_QUERY_DEBOUNCE_UNITS = 32_768;
@@ -46,6 +46,49 @@ export interface EditorSearchQuery {
 }
 
 const activeSearchPanels = new WeakMap<EditorView, SourceSearchPanel>();
+const defaultSearchNavigation = StateField.define<boolean>({
+  create: () => true,
+  update: (allowed, transaction) => allowed && !transaction.effects.some(effect =>
+    effect.is(StateEffect.appendConfig) || effect.is(StateEffect.reconfigure)),
+});
+
+interface PreviewSearchPresentation {
+  active(): boolean;
+  mountPanel(): void;
+  unmountPanel(): void;
+  origin(): number;
+  show(match: SearchMatchRange | undefined): void;
+  focus(): void;
+}
+
+const searchPresentations = new WeakMap<EditorView, {
+  readonly host: PreviewSearchPresentation;
+  match?: SearchMatchRange;
+}>();
+
+export function setPreviewSearchPresentation(view: EditorView, host: PreviewSearchPresentation): void {
+  searchPresentations.set(view, { host });
+}
+
+function previewSearch(view: EditorView) {
+  const presentation = searchPresentations.get(view);
+  return presentation?.host.active() ? presentation : undefined;
+}
+
+function clearPreviewSearch(view: EditorView): void {
+  const presentation = previewSearch(view);
+  if (presentation?.match === undefined) return;
+  delete presentation.match;
+  presentation.host.show(undefined);
+}
+
+export function previewSearchUpdates(): Extension {
+  return EditorView.updateListener.of(update => {
+    if (update.docChanged || !sameSearchPattern(getSearchQuery(update.startState), getSearchQuery(update.state))) {
+      clearPreviewSearch(update.view);
+    }
+  });
+}
 
 type SearchTextField = "search" | "replace";
 
@@ -54,8 +97,9 @@ function editSearchQuery(query: SearchQuery, change: Partial<EditorSearchQuery>)
   return new SearchQuery({ ...config, ...change, ...(test === undefined ? {} : { test }) });
 }
 
-export function sourceSearch(): Extension {
-  return [search({ createPanel: (view) => new SourceSearchPanel(view) }), searchTheme];
+export function sourceSearch(useDefaultNavigation = true): Extension {
+  return [search({ createPanel: (view) => new SourceSearchPanel(view) }), searchTheme,
+    useDefaultNavigation ? defaultSearchNavigation : []];
 }
 
 export function updateSourceSearch(view: EditorView, query: EditorSearchQuery): void {
@@ -74,7 +118,14 @@ export function flushPendingSearchQuery(view: EditorView): void {
 
 export function openSourceSearch(view: EditorView, replace = false): boolean {
   flushPendingSearchQuery(view);
+  const preview = previewSearch(view);
+  if (replace && preview !== undefined) return false;
+  preview?.host.mountPanel();
+  const query = getSearchQuery(view.state);
   openSearchPanel(view);
+  if (preview && !sameSearchPattern(query, getSearchQuery(view.state))) {
+    view.dispatch({ effects: setSearchQuery.of(query) });
+  }
   if (replace && !view.state.readOnly && getSearchQuery(view.state).valid) {
     const field = view.dom.querySelector<HTMLInputElement>(".cm-search input[name=replace]");
     field?.focus({ preventScroll: true });
@@ -88,25 +139,27 @@ export function openSourceSearch(view: EditorView, replace = false): boolean {
  * has entered an invalid expression, every entry point keeps that expression
  * intact until corrected instead of replacing it with a previous selection.
  */
-function searchCommand(command: Command, prefilterNavigation = false): Command {
+function searchCommand(command: Command): Command {
   return (view) => {
     flushPendingSearchQuery(view);
     const { state } = view;
     const query = getSearchQuery(state);
     if (!query.valid) return query.search.length === 0 && command(view);
     if (isKnownSearchMiss(state.doc, query)) return false;
-    // Only short-circuit proven misses. CodeMirror owns match traversal and the
-    // host's scrollToMatch effect, as well as announcements and panel focus.
-    if (prefilterNavigation && state.doc.length >= LARGE_DOC_QUERY_DEBOUNCE_UNITS &&
-        !query.regexp && !query.wholeWord && query.test === undefined &&
-        hasNoSearchCandidate(sourceSnapshot(view), state.doc, query)) return false;
     return command(view);
   };
 }
 
 function closeSearchPanel(view: EditorView): boolean {
   flushPendingSearchQuery(view);
-  return codeMirrorCloseSearchPanel(view);
+  const preview = previewSearch(view);
+  const panel = activeSearchPanels.get(view);
+  const hadFocus = panel?.dom.contains(view.root.activeElement);
+  clearPreviewSearch(view);
+  const closed = codeMirrorCloseSearchPanel(view);
+  if (closed) preview?.host.unmountPanel();
+  if (closed && hadFocus) preview?.host.focus();
+  return closed;
 }
 
 function selectSearchMatch(view: EditorView, match: SearchMatchRange): void {
@@ -126,8 +179,44 @@ function selectSearchMatch(view: EditorView, match: SearchMatchRange): void {
   });
 }
 
-const findNext = searchCommand(codeMirrorFindNext, true);
-const findPrevious = searchCommand(codeMirrorFindPrevious, true);
+function navigateSearch(view: EditorView, forward: boolean): boolean {
+  flushPendingSearchQuery(view);
+  const { state } = view;
+  const query = getSearchQuery(state);
+  if (!query.valid) return query.search.length === 0 && openSourceSearch(view);
+  const preview = previewSearch(view);
+  const native = forward ? codeMirrorFindNext : codeMirrorFindPrevious;
+  if (isKnownSearchMiss(state.doc, query)) return false;
+  if (preview === undefined) {
+    if (state.doc.length < LARGE_DOC_QUERY_DEBOUNCE_UNITS || !canScanSearchChunks(query)) return native(view);
+    if (state.field(defaultSearchNavigation, false) !== true) {
+      if (findSearchMatch(view, query, 0, true) === undefined) return false;
+      return native(view);
+    }
+  }
+  const selection = preview ? preview.match : state.selection.main;
+  let origin = (forward ? selection?.to : selection?.from) ?? preview?.host.origin() ?? 0;
+  if (preview?.match && selection?.from === selection?.to) {
+    origin = forward ? (origin < state.doc.length ? origin + 1 : 0) : (origin > 0 ? origin - 1 : state.doc.length);
+  }
+  const match = findSearchMatch(view, query, origin, forward);
+  if (match === undefined) return false;
+  showSearchMatch(view, match);
+  activeSearchPanels.get(view)?.selectFocusedSearch();
+  return true;
+}
+
+function showSearchMatch(view: EditorView, match: SearchMatchRange): void {
+  const preview = previewSearch(view);
+  if (preview === undefined) selectSearchMatch(view, match);
+  else {
+    preview.match = match;
+    preview.host.show(match);
+  }
+}
+
+const findNext: Command = view => navigateSearch(view, true);
+const findPrevious: Command = view => navigateSearch(view, false);
 const replaceNext = searchCommand(codeMirrorReplaceNext);
 const replaceAll = searchCommand(view => {
   const { state } = view;
@@ -219,6 +308,7 @@ class SourceSearchPanel implements Panel {
   } | undefined;
 
   readonly #onPanelFocus = (): void => {
+    if (previewSearch(this.#view) !== undefined) return;
     // Panel.mount runs inside CM.update. Wait until that update finishes,
     // before the next measure can enforce a wrapped-line cursor association.
     queueMicrotask(() => {
@@ -252,7 +342,8 @@ class SourceSearchPanel implements Panel {
     this.dom = document.createElement("div");
     this.dom.className = "cm-search jot-search-panel";
     this.dom.setAttribute("role", "search");
-    i18n.bind(this.dom, "aria-label", "Find and replace");
+    const preview = previewSearch(view) !== undefined;
+    i18n.bind(this.dom, "aria-label", preview ? "Search" : "Find and replace");
     this.dom.addEventListener("focusin", this.#onPanelFocus);
     view.contentDOM.addEventListener("focusin", this.#onEditorFocus);
     const field = (name: SearchTextField, label: string) => {
@@ -334,7 +425,8 @@ class SourceSearchPanel implements Panel {
     const all = button("replaceAll", "Replace all", () => replaceAll(view));
     this.#replaceControls.push(this.#replace, one, all);
     replaceRow.append(this.#replace, one, all);
-    this.dom.append(row, options, replaceRow);
+    this.dom.append(row, options);
+    if (!preview) this.dom.append(replaceRow);
     this.dom.addEventListener("keydown", (event) => {
       // The panel owns its native inputs and buttons. Only explicitly scoped
       // search bindings may run here; document-level editing handlers must not
@@ -360,6 +452,10 @@ class SourceSearchPanel implements Panel {
   }
 
   mount(): void { this.#search.focus({ preventScroll: true }); this.#search.select(); }
+
+  selectFocusedSearch(): void {
+    if (this.#view.root.activeElement === this.#search) this.#search.select();
+  }
 
   destroy(): void {
     this.#destroyed = true;
@@ -500,7 +596,7 @@ class SourceSearchPanel implements Panel {
 
   #startIncrementalSearch(start: EditorView["state"], query: SearchQuery): void {
     this.#cancelScan?.();
-    const origin = start.selection.main.from;
+    const origin = previewSearch(this.#view)?.host.origin() ?? start.selection.main.from;
     this.#cancelScan = scheduleIncrementalSearch(this.#view, query, origin, (match) => {
       this.#cancelScan = undefined;
       const state = this.#view.state;
@@ -513,7 +609,7 @@ class SourceSearchPanel implements Panel {
         return;
       }
       this.#i18n.bind(this.#status, "textContent", "");
-      selectSearchMatch(this.#view, match);
+      showSearchMatch(this.#view, match);
     });
   }
 

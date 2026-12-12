@@ -30,7 +30,7 @@ export async function prepareAssets(nodes: ExportNode[], localImages: Record<str
       const { default: mermaid } = await loadMermaid();
       return {
         initialize(config) { mermaid.initialize({ ...config, htmlLabels: false }); },
-        detectType: source => mermaid.detectType(source),
+        ...(mermaid.detectType ? { detectType: mermaid.detectType.bind(mermaid) } : {}),
         render: (id, source, container) => mermaid.render(id, source, container as HTMLElement | undefined),
       };
     },

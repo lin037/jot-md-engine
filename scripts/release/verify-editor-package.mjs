@@ -1,6 +1,7 @@
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -10,15 +11,21 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
+const { values: { browser } } = parseArgs({ options: { browser: { type: "boolean" } } });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const packageDirectory = resolve(root, "dist/release");
-run("node", ["scripts/release/pack-editor.mjs"], root);
+const dist = resolve(root, "dist");
+if (browser) mkdirSync(dist, { recursive: true });
+const packageDirectory = browser ? mkdtempSync(resolve(dist, "jot-editor-candidate-")) : resolve(dist, "release");
+run("node", ["scripts/release/pack-editor.mjs", ...(browser ? [packageDirectory] : [])], root);
 const manifest = JSON.parse(readFileSync(resolve(packageDirectory, "manifest.json"), "utf8"));
 const [editor] = manifest.packages;
 if (manifest.packages.length !== 1 || editor.name !== "@jot-md/editor") {
   throw new Error("Expected the public editor package in the release manifest");
 }
+const archive = resolve(packageDirectory, editor.filename);
+if (browser) console.log(`Local candidate: ${archive}`);
 
 const consumer = mkdtempSync(resolve(tmpdir(), "jot-editor-consumer-"));
 try {
@@ -34,7 +41,7 @@ try {
     "--no-fund",
     "--cache",
     resolve(root, ".tmp/npm-cache"),
-    resolve(packageDirectory, editor.filename),
+    archive,
   ], consumer);
   if (existsSync(resolve(consumer, "node_modules/@jot-md/editor-protocol"))) {
     throw new Error("Standalone installation unexpectedly needs an external protocol package");
@@ -61,6 +68,7 @@ import { mountOutline, createOutlinePlugin, type OutlineOptions } from "@jot-md/
 import { CodeMirrorSource } from "@jot-md/editor/source";
 import { EditorEventObserver } from "@jot-md/editor/observability";
 import { EditorSurface } from "@jot-md/editor/preview";
+import { StaticDocumentRenderer, type StaticDocumentOptions } from "@jot-md/editor/render";
 import { bootstrapEditorWorker } from "@jot-md/editor/worker";
 
 const editorConstructor: typeof MarkdownEditor = MarkdownEditor;
@@ -137,6 +145,8 @@ void mermaidOptions;
 void CodeMirrorSource;
 void EditorEventObserver;
 void EditorSurface;
+const staticRenderer = (options: StaticDocumentOptions) => new StaticDocumentRenderer(options);
+void staticRenderer;
 `, "utf8");
   writeFileSync(resolve(consumer, "tsconfig.json"), JSON.stringify({
     compilerOptions: {
@@ -211,6 +221,10 @@ if (mermaidInstalled) throw new Error("the core package must not install Mermaid
   run("node", ["resolve.mjs"], consumer);
   copyFileSync(resolve(root, "scripts/release/verify-packaged-worker.mjs"), resolve(consumer, "worker-test.mjs"));
   run("node", ["worker-test.mjs"], consumer);
+  if (browser) {
+    const { verifyPackagedBrowser } = await import("./verify-packaged-static-browser.mjs");
+    await verifyPackagedBrowser(consumer);
+  }
   console.log(`ok - packed consumer verified in ${consumer}`);
 } finally {
   rmSync(consumer, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { staticTables } from "./static-tables.js";
 import { FRONTEND_REQUEST_ID_MAX, PROTOCOL_VERSION, type DocumentId, type ResponseEnvelope, type Revision } from "@jot-md/editor-protocol";
 
 import { isLifecycleScenario, prepareLifecycle, type LifecycleScenario } from "./document-lifecycle.js";
@@ -25,6 +26,8 @@ interface Timing {
   parsedMs?: number;
   afterConfirmMs?: number;
   mountedLines?: number;
+  searchCommandMs?: number;
+  afterSearchCommandMs?: number;
 }
 
 const root = document.querySelector<HTMLElement>("#editor")!;
@@ -39,6 +42,7 @@ let insertAtCursor: () => void;
 Object.assign(window, {
   benchmark: {
     prepare,
+    staticTables: (source: string) => staticTables(root, source),
     finish: () => finish,
     retryFirstInput: () => lifecycle.retryIfDropped(),
     finishLifecycle: (retried: boolean) => lifecycle.finish(retried),
@@ -122,10 +126,12 @@ async function prepareExisting(scenario: Scenario, fixture: string) {
       const started = performance.now();
       editor.setSearchQuery({ search: searchTarget });
       if (!editor.findNext()) throw new Error("search failed");
+      const searchCommandMs = performance.now() - started;
       finish = observe(started, editor, scenario, fixture, 0, errors, searchTarget).then(timing => {
         const selection = view.state.selection.main;
         if (selection.from !== targetAt || selection.to !== targetAt + searchTarget.length) throw new Error("incorrect match");
-        return timing;
+        return { ...timing, searchCommandMs,
+          afterSearchCommandMs: Math.max(0, (timing.visibleMs ?? searchCommandMs) - searchCommandMs) };
       });
     };
     return;

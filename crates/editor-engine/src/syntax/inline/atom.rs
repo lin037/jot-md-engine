@@ -41,13 +41,14 @@ pub(super) fn scan(
     // Memoize the actual label scanner's nested matches. Repeatedly searching
     // the suffix for every unmatched `[` makes one long line quadratic.
     let mut brackets = HashMap::new();
+    let mut math_closers = None;
     let has_closing_bracket = source.as_bytes()[range.clone()].contains(&b']');
     let has_closing_parenthesis = source.as_bytes()[range.clone()].contains(&b')');
     let mut cursor = range.start;
     while cursor < range.end {
         let atom = escape_at(source, cursor, range.end, table_cell)
             .or_else(|| code_at(source, cursor, range.end))
-            .or_else(|| math_at(source, cursor, range.end))
+            .or_else(|| math_at(source, cursor, range.end, &mut math_closers))
             .or_else(|| {
                 link_at(
                     source,
@@ -141,39 +142,120 @@ fn trim_code_content(source: &str, range: Range<usize>) -> Range<usize> {
     }
 }
 
-fn math_at(source: &str, start: usize, end: usize) -> Option<Atom> {
+fn math_at(
+    source: &str,
+    start: usize,
+    end: usize,
+    closers: &mut Option<HashMap<usize, usize>>,
+) -> Option<Atom> {
     let bytes = source.as_bytes();
-    if bytes.get(start) == Some(&b'$') && !escaped(bytes, start) {
-        let close =
-            ((start + 1)..end).find(|&index| bytes[index] == b'$' && !escaped(bytes, index))?;
-        let content = trim_ascii(source, start + 1..close);
-        if content.is_empty() {
-            return None;
-        }
-        return Some(Atom {
-            bytes: start..close + 1,
-            kind: AtomKind::Math {
-                delimiter: MathDelimiter::Dollar,
-                content,
-            },
-        });
+    let (delimiter, width) = match &bytes[start..end] {
+        [b'$', ..] => (MathDelimiter::Dollar, 1),
+        [b'\\', b'(', ..] => (MathDelimiter::Bracket, 2),
+        _ => return None,
+    };
+    if escaped(bytes, start) {
+        return None;
     }
-    if source[start..end].starts_with("\\(") && !escaped(bytes, start) {
-        let relative = source[start + 2..end].find("\\)")?;
-        let close = start + 2 + relative;
-        let content = trim_ascii(source, start + 2..close);
-        if content.is_empty() {
-            return None;
-        }
-        return Some(Atom {
-            bytes: start..close + 2,
-            kind: AtomKind::Math {
-                delimiter: MathDelimiter::Bracket,
-                content,
-            },
-        });
+    let &close = closers
+        .get_or_insert_with(|| inline_math_closers(source, start..end))
+        .get(&start)?;
+    let content = trim_ascii(source, start + width..close);
+    if content.is_empty() {
+        return None;
     }
-    None
+    Some(Atom {
+        bytes: start..close + width,
+        kind: AtomKind::Math { delimiter, content },
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+struct MathSuffix {
+    dollar: Option<usize>,
+    bracket: Option<usize>,
+    group_end: Option<usize>,
+}
+
+fn inline_math_closers(source: &str, range: Range<usize>) -> HashMap<usize, usize> {
+    let text = &source[range.clone()];
+    let mut verbatim_suffixes = HashMap::new();
+    let mut next_verbatim_end = HashMap::new();
+    for (offset, _) in text.match_indices(r"\verb") {
+        if let Some((width, marker)) = verbatim_marker(&text[offset..]) {
+            verbatim_suffixes.insert(offset + width, None);
+            next_verbatim_end.insert(marker, None);
+        }
+    }
+
+    let mut closers = HashMap::new();
+    let mut after_groups = HashMap::new();
+    let (mut following, mut after_next) = (MathSuffix::default(), MathSuffix::default());
+    // Read suffixes right to left so every opener can reuse the same lookahead.
+    for (offset, character) in text.char_indices().rev() {
+        let mut suffix = following;
+        match character {
+            '\\' => {
+                suffix = after_next;
+                match text.as_bytes().get(offset + 1) {
+                    Some(b'(') => {
+                        if let Some(close) = suffix.bracket {
+                            closers.insert(range.start + offset, close);
+                        }
+                    }
+                    Some(b')') => suffix.bracket = Some(range.start + offset),
+                    Some(b'v') => {
+                        if let Some((width, _)) = verbatim_marker(&text[offset..])
+                            && let Some(Some(after_verbatim)) =
+                                verbatim_suffixes.get(&(offset + width))
+                        {
+                            suffix = *after_verbatim;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            '{' => {
+                suffix = following
+                    .group_end
+                    .and_then(|close| after_groups.get(&close).copied())
+                    .unwrap_or_default();
+            }
+            '}' => {
+                after_groups.insert(offset, following);
+                suffix = MathSuffix {
+                    group_end: Some(offset),
+                    ..MathSuffix::default()
+                };
+            }
+            '$' => {
+                if let Some(close) = suffix.dollar {
+                    closers.insert(range.start + offset, close);
+                }
+                suffix.dollar = Some(range.start + offset);
+            }
+            _ => {}
+        }
+        if let Some(end) = next_verbatim_end.get_mut(&character) {
+            if let Some(after_verbatim) = verbatim_suffixes.get_mut(&offset) {
+                *after_verbatim = *end;
+            }
+            *end = Some(following);
+        }
+        after_next = following;
+        following = suffix;
+    }
+    closers
+}
+
+fn verbatim_marker(source: &str) -> Option<(usize, char)> {
+    let tail = source.strip_prefix(r"\verb")?;
+    let (body, starred) = match tail.strip_prefix('*') {
+        Some(body) => (body, true),
+        None => (tail, false),
+    };
+    let marker = body.chars().next()?;
+    (starred || !marker.is_ascii_alphabetic()).then_some((source.len() - body.len(), marker))
 }
 
 fn link_at(
@@ -462,6 +544,85 @@ mod tests {
         assert!(matches!(atoms[0].kind, AtomKind::Code { .. }));
         assert!(matches!(atoms[1].kind, AtomKind::Math { .. }));
         assert!(matches!(atoms[2].kind, AtomKind::Math { .. }));
+    }
+
+    #[test]
+    fn inline_math_closes_outside_its_tex_groups_and_escapes() {
+        for (source, expected, expected_delimiter) in [
+            (
+                r"before \(\begin{matrix}a\\) + b\end{matrix}\) after",
+                r"\begin{matrix}a\\) + b\end{matrix}",
+                MathDelimiter::Bracket,
+            ),
+            (
+                r"before \(\text{{x\)} y} + \{z\}\) after",
+                r"\text{{x\)} y} + \{z\}",
+                MathDelimiter::Bracket,
+            ),
+            (
+                r"😀 before $\texttt{a`b} \text{\{ {{\$x$}} }$ after",
+                r"\texttt{a`b} \text{\{ {{\$x$}} }",
+                MathDelimiter::Dollar,
+            ),
+            (
+                r"before $x\$y + z\\$ after",
+                r"x\$y + z\\",
+                MathDelimiter::Dollar,
+            ),
+            (
+                r"before \(\verb|{\)| + \verb*+}+ \) after",
+                r"\verb|{\)| + \verb*+}+",
+                MathDelimiter::Bracket,
+            ),
+            (
+                r"before $\verb|$}| + \verb*+{+$ after",
+                r"\verb|$}| + \verb*+{+",
+                MathDelimiter::Dollar,
+            ),
+        ] {
+            let atoms = scan(source, 0..source.len(), false, false);
+            let [
+                Atom {
+                    bytes,
+                    kind: AtomKind::Math { content, delimiter },
+                },
+            ] = atoms.as_slice()
+            else {
+                panic!("{source:?} produced {atoms:?}");
+            };
+            assert_eq!(delimiter, &expected_delimiter);
+            assert_eq!(&source[content.clone()], expected);
+            assert_eq!(&source[bytes.end..], " after");
+        }
+    }
+
+    #[test]
+    fn unfinished_math_groups_do_not_consume_adjacent_syntax() {
+        let source = r"\( unfinished { q \) + \(ok\) and $y$";
+        let atoms = scan(source, 0..source.len(), false, false);
+        let math: Vec<_> = atoms
+            .iter()
+            .filter(|atom| matches!(atom.kind, AtomKind::Math { .. }))
+            .map(|atom| &source[atom.bytes.clone()])
+            .collect();
+        assert_eq!(math, [r"\(ok\)", "$y$"]);
+    }
+
+    #[test]
+    fn latex_looking_markdown_does_not_change_later_math_boundaries() {
+        let source = r"$x$ `\verb|` $y$ `|`";
+        let atoms = scan(source, 0..source.len(), false, false);
+        let text: Vec<_> = atoms
+            .iter()
+            .map(|atom| &source[atom.bytes.clone()])
+            .collect();
+        assert_eq!(text, ["$x$", "`\\verb|`", "$y$", "`|`"]);
+    }
+
+    #[test]
+    fn many_open_inline_math_groups_stay_plain_text() {
+        let source = r"\({$ {".repeat(25_000);
+        assert!(scan(&source, 0..source.len(), false, false).is_empty());
     }
 
     #[test]

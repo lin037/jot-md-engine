@@ -98,6 +98,7 @@ import {
   nearestRevealDelta,
   captureLivePreviewViewport,
   restoreLivePreviewViewport,
+  measureLivePreviewLayout,
   preserveLivePreviewViewport,
   preserveVisibleCaret,
   revealLivePreviewTableCaret,
@@ -223,6 +224,7 @@ export class LivePreviewController {
   readonly #handle: ReturnType<typeof createLivePreviewExtension>;
   #view: EditorView | undefined;
   #resizeObserver: ResizeObserver | undefined;
+  #resizeFrame: number | undefined;
   #availableWidth = 1;
   #enabled = false;
   #opened = false;
@@ -929,6 +931,7 @@ export class LivePreviewController {
     this.#searchHighlights = new LivePreviewSearchHighlights(view,
       () => this.#enabled && !this.#disposed && this.#sourceIsConfirmed(),
       () => this.#searchSelectionActive,
+      () => view.hasFocus || this.#tableIme?.focused === true,
       error => this.#options.onError?.(error));
     const estimatedLineHeight = this.#options.pretext?.metrics?.paragraphLineHeight;
     const estimatedRowHeight = this.#options.pretext?.metrics?.tableRowHeight;
@@ -1053,8 +1056,13 @@ export class LivePreviewController {
           clearMeasuredLivePreviewHeights(this.#renderRuntime);
         }
         this.#directScrollbar?.schedule();
-        this.#applyLayoutMetrics(view);
-        this.#schedule(false);
+        // A refresh can replace widgets and change the observed content height.
+        // Coalesce width changes and write only after this observer delivery.
+        this.#resizeFrame ??= view.dom.ownerDocument.defaultView?.requestAnimationFrame(() => {
+          this.#resizeFrame = undefined;
+          this.#applyLayoutMetrics(view);
+          this.#schedule(false);
+        });
       };
       this.#resizeObserver = new ResizeObserverType(updateWidth);
       this.#resizeObserver?.observe(view.scrollDOM);
@@ -1308,6 +1316,13 @@ export class LivePreviewController {
     }
   }
 
+  refreshContentGeometry(): void {
+    this.#pretext.invalidateGeometry();
+    if (!this.#opened || !this.#enabled) return;
+    this.#view?.requestMeasure();
+    this.#schedule(false);
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -1328,6 +1343,10 @@ export class LivePreviewController {
     this.#unsubscribeFold?.();
     this.#resizeObserver?.disconnect();
     this.#resizeObserver = undefined;
+    if (this.#resizeFrame !== undefined) {
+      this.#view?.dom.ownerDocument.defaultView?.cancelAnimationFrame(this.#resizeFrame);
+      this.#resizeFrame = undefined;
+    }
     this.#pretext.dispose();
     this.#directScrollbar?.dispose();
     this.#directScrollbar = undefined;
@@ -1831,9 +1850,8 @@ export class LivePreviewController {
       if (now() - this.#lastManualScrollAt > MANUAL_SCROLL_QUIET_MS) {
         preserveLivePreviewViewport(view, apply);
       } else {
-        // CodeMirror already measures and anchors the current wheel position.
-        // Do not replay a projection anchor on top of that user movement.
-        apply();
+        view.lineBlockAtHeight(view.scrollDOM.scrollTop);
+        measureLivePreviewLayout(view, apply);
       }
     } finally {
       this.#applyingPlan = false;

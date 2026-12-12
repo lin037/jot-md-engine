@@ -1,7 +1,7 @@
 import { editorI18nAt } from "../../core/i18n.js";
 import type { RenderNode } from "@jot-md/editor-protocol";
 import { numberAttribute, rangeAttribute } from "../../components/common/dom-renderer.js";
-import { quotePrefix } from "../../components/common/quote-prefix.js";
+import { projectedSource } from "../../components/common/projected-source.js";
 import type { ResolvedCodeBlockRenderer } from "../../plugins/registry.js";
 import type { RenderComponent, RenderRuntime } from "./dom-runtime.js";
 
@@ -49,7 +49,7 @@ export class PluginCodeBlock implements RenderComponent {
     const text = this.#runtime.options.session.adapter.text.text;
     const from = Number(range.from), to = Number(range.to);
     if (from < 0 || to < from || to > text.length) return;
-    const source = quotedCodeContent(text.slice(from, to), numberAttribute(this.#node, "quoteDepth") ?? 0);
+    const source = projectedSource(this.#node, value => text.slice(Number(value.from), Number(value.to)));
     if (!force && source === this.#source) return;
     const preserve = force && source === this.#source && this.#host.dataset["jotPluginState"] === "ready";
     this.#source = source;
@@ -117,15 +117,4 @@ export class PluginCodeBlock implements RenderComponent {
     this.#host.dataset["jotPluginState"] = "loading";
     this.#host.setAttribute("aria-busy", "true");
   }
-}
-
-/** Strip only the Rust-confirmed enclosing markers, preserving literal `>` in code. */
-function quotedCodeContent(source: string, depth: number): string {
-  if (depth <= 0 || !source.includes("\n")) return source;
-  return source.split("\n").map((line, index) => {
-    // contentRange starts after the opening quote prefixes on the first row.
-    if (index === 0) return line;
-    const prefix = quotePrefix(line, 0, depth);
-    return prefix?.depth === depth ? line.slice(prefix.to) : line;
-  }).join("\n");
 }

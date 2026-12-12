@@ -370,7 +370,97 @@ function equal<T>(actual: T, expected: T): void {
   }
 }
 
+function adaptive_manual_preferences(): void {
+  let saved: import("../../src/components/table/width-preferences.js").TableWidthPreference | null = null;
+  let writes = 0;
+  const storage = {
+    load: () => saved,
+    save: (key: string, value: typeof saved) => {
+      equal(key, "report");
+      writes++;
+      saved = value;
+    },
+  };
+  const create = () => {
+    const grid = new TableLayoutController("report", { mode: "adaptive", widthStorage: storage });
+    grid.configure(2, "schema");
+    return grid;
+  };
+  const evidence = { typicalColumns: [16, 180], maxDisplayColumns: [16, 28] };
+  const sizes = resolveTableColumnWidths([110, 200], 1300, { mode: "adaptive" }, [], evidence);
+  const grid = create();
+  grid.reconcile([110, 200], 1300, evidence);
+  equal(grid.sizeAt(0), sizes[0]);
+  assert(grid.sizeAt(0) < 160 && grid.sizeAt(1) > 1100);
+  grid.sealAutoWidths();
+  const cancel = grid.captureDivider(0);
+  grid.resizeDivider(0, 260);
+  cancel();
+  equal(grid.isPinned(0), false);
+  equal(grid.sizeAt(0), sizes[0]);
+  const narrow = resolveTableColumnWidths([110, 200], 320, { mode: "adaptive" }, [], evidence);
+  equal(narrow[0], sizes[0]);
+  equal(grid.resizeDivider(0, 300), true);
+  equal(grid.resizeDivider(0, 325), true);
+  equal(grid.totalSize, 1300);
+  equal(grid.sizeAt(1), 975);
+  equal(writes, 0);
+  grid.commitWidths();
+  equal(writes, 1);
+  const reopened = create();
+  reopened.reconcile([130, 230], 800, evidence);
+  equal(reopened.sizeAt(0), 200);
+  equal(reopened.sizeAt(1), 600);
+  reopened.invalidateAutoWidths();
+  reopened.reconcile([130, 230], 120, evidence);
+  equal(reopened.sizeAt(0), 56);
+  equal(reopened.totalSize, 120);
+  equal(writes, 1);
+  reopened.resetUserWidths();
+  equal(writes, 2);
+  equal(saved, null);
+  equal(create().isPinned(0), false);
+}
+
+function adaptive_wide_and_compact(): void {
+  const grid = new TableLayoutController("wide", { mode: "adaptive" });
+  grid.configure(80, "wide");
+  grid.reconcile([], 800);
+  grid.resizeDivider(0, 85);
+  equal(grid.sizeAt(0), 85);
+  equal(grid.totalSize, 79 * 56 + 85);
+  const three = new TableLayoutController("three", { mode: "adaptive" });
+  three.configure(3, "three");
+  three.reconcile([200, 300, 400], 900);
+  three.resizeDivider(0, 1000);
+  equal(three.sizeAt(1), 56);
+  equal(three.sizeAt(2), 400);
+  equal(three.totalSize, 900);
+  equal(three.resizeDivider(2, 240), false);
+  const compact = resolveTableColumnWidths([250, 200], 900, { mode: "adaptive" }, [],
+    { maxDisplayColumns: [28, 28], typicalColumns: [4, 160] });
+  equal(compact[0], 56);
+  equal(compact[1], 844);
+}
+
+function static_widths_follow_paper_and_preserve_unpinned_space(): void {
+  const options = { mode: "adaptive" as const, minColumnWidth: 40 };
+  const sparse = { basis: 1000, columns: 3, widths: [[0, 200]] as const };
+  for (const available of [500, 800]) {
+    const widths = resolveTableColumnWidths([100, 300, 100], available, options, [], undefined, sparse);
+    equal(widths[0], available / 5);
+    equal(Math.round(widths.reduce((a, b) => a + b, 0)), available);
+  }
+  const tight = resolveTableColumnWidths([120, 180], 200, options, [], undefined,
+    { basis: 1000, columns: 2, widths: [[0, 50], [1, 950]] });
+  equal(tight[0], 40);
+  equal(tight[1], 160);
+}
+
 const tests: ReadonlyArray<readonly [string, () => void | Promise<void>]> = [
+  ["static tables fit sparse and narrow sheets", static_widths_follow_paper_and_preserve_unpinned_space],
+  ["adaptive divider commits sparse proportions only on completion", adaptive_manual_preferences],
+  ["adaptive handles wide grids, outliers and adjacent constraints", adaptive_wide_and_compact],
   ["table layout preserves user widths across context resets", table_layout_preserves_user_widths_across_context_resets],
   ["table layout exposes restore and persistence hooks", table_layout_exposes_restore_and_persistence_hooks],
   ["content table widths are intrinsic and stable", table_layout_content_mode_is_intrinsic_and_stable_after_sealing],

@@ -40,6 +40,7 @@
 | `pnpm run test:ts` | 校验模块依赖边界，并在 Node 环境运行 TypeScript 单元测试 |
 | `pnpm run test:browser` | 在真实 Chromium 中运行 `demo`、`interaction`、`layout`、`quote` 套件 |
 | `pnpm run package:verify` | 打包后在空项目试装，检查各导入入口和 Worker |
+| `pnpm run package:verify --browser` | 另用无头 Chromium 检查安装后的静态 API 和滚动连续性；只在 `dist/jot-editor-candidate-*` 保留本地压缩包，不发布 |
 | `pnpm run benchmark` | 运行生产环境浏览器性能基准测试 |
 
 ## 定向测试与调试工具

@@ -14,6 +14,51 @@ export interface SearchMatchRange {
   readonly to: number;
 }
 
+export function canScanSearchChunks(query: SearchQuery): boolean {
+  return !query.wholeWord && query.test === undefined && compilePrefilter(query).eligible;
+}
+
+export function findSearchMatch(view: EditorView, query: SearchQuery, origin: number,
+  forward: boolean): SearchMatchRange | undefined {
+  const { state } = view;
+  if (!query.valid || isKnownSearchMiss(state.doc, query)) return undefined;
+  const length = state.doc.length;
+  const overlap = query.regexp ? 0 : unquoteSearchText(query, query.search).length;
+  const compiled = compilePrefilter(query);
+  const chunked = canScanSearchChunks(query) && length > SEARCH_CHUNK_UNITS;
+  const exact = (from: number, to: number): SearchMatchRange | undefined => {
+    const cursor = query.getCursor(state, from, to);
+    let last: SearchMatchRange | undefined;
+    for (let next = nextOverlappingMatch(cursor); !next.done; next = nextOverlappingMatch(cursor)) {
+      if (forward) return next.value;
+      last = next.value;
+    }
+    return last;
+  };
+  const scan = (from: number, to: number): SearchMatchRange | undefined => {
+    if (!chunked) return exact(from, to);
+    const step = Math.max(SEARCH_CHUNK_UNITS, compiled.overlap);
+    let boundary = forward ? from : to;
+    while (forward ? boundary < to : boundary > from) {
+      const start = forward ? boundary : Math.max(from, boundary - step - compiled.overlap);
+      const end = forward ? Math.min(to, boundary + step + compiled.overlap) : boundary;
+      const sampleFrom = Math.max(0, start - 1);
+      const sample = state.sliceDoc(sampleFrom, Math.min(length, end + 1));
+      if (chunkMayContainMatch(sample, start - sampleFrom, end - sampleFrom, query)) {
+        const result = exact(start, end);
+        if (result !== undefined) return result;
+      }
+      boundary += forward ? step : -step;
+    }
+    return undefined;
+  };
+  const match = forward
+    ? scan(origin, length) ?? scan(0, Math.min(length, origin + overlap))
+    : scan(0, origin) ?? scan(Math.max(0, origin - overlap), length);
+  if (match === undefined && origin === 0 && forward) recordSearchMiss(state.doc, query);
+  return match;
+}
+
 interface CompiledPrefilter {
   readonly eligible: boolean;
   readonly caseSensitive: boolean;
@@ -276,19 +321,6 @@ export function scheduleIncrementalSearch(
 
   step();
   return cancel;
-}
-
-/** Only a proven full-document substring miss can skip native navigation. */
-export function hasNoSearchCandidate(source: string, doc: Text, query: SearchQuery): boolean {
-  const compiled = compilePrefilter(query);
-  if (!compiled.eligible) return false;
-  const stepSize = Math.max(SEARCH_CHUNK_UNITS, compiled.overlap);
-  for (let from = 0; from < source.length; from += stepSize) {
-    const to = Math.min(source.length, from + stepSize + compiled.overlap);
-    if (chunkMayContainMatch(source, from, to, query)) return false;
-  }
-  recordNormalizedSubstringMiss(doc, query);
-  return true;
 }
 
 function nextOverlappingMatch(

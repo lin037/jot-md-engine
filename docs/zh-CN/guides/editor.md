@@ -50,6 +50,8 @@
 
 搜索直接针对 Markdown 源码进行。在即时预览模式下，系统会优先高亮已渲染内容；若命中隐藏标记或公式内部源码，会自动临时展开对应块以便查看与编辑。全部替换可一次撤销，只读模式下同样支持查找。
 
+在预览和 Pretext 模式下，查找不会切换视图。按 Enter 和 Shift+Enter 跳转到下一项和上一项，不改变编辑选区。当前命中会在预览中高亮；命中内容没有对应的显示文字时，则标记所在节点。替换文本需使用可编辑视图。
+
 ### 自定义快捷键
 
 每个编辑器实例拥有独立的命令注册表，可在运行时修改或禁用快捷键：
@@ -90,23 +92,38 @@ editor.commands.configureShortcuts({
 - `"adaptive"`：按容器可用宽度分配各列宽度，使表格适配视口。
 - `"fixed"`：完全采用宿主指定的固定列宽，停止自动内容测量。
 
-Markdown 文件本身只保存文本与对齐标记。如果希望重新打开文件后恢复用户拖拽调整过的列宽（`resizableColumns`），可通过 `resolveTableKey`、`onLayoutChange` 与 `resolveColumnWidths`（固定列传像素值，自适应列传 `"auto"`）进行持久化：
+自适应模式下拖动表头分隔线，左右两列共享原有宽度，其他列保持不动。最小列宽之和超过容器宽度时可以横向滚动。聚焦分隔线后按左右方向键可微调，双击或按 Enter 可恢复整张表的自动列宽。
+
+将下面的返回值传给 `surface.table`。宿主提供文档标识和表格识别函数，组件负责测量、拖拽和恢复。示例使用 localStorage。
 
 ```ts
-surface: {
-  table: {
-    mode: "adaptive",
-    resolveTableKey: ({ sourceRange, columnCount }) =>
-      `${sourceRange.from}:${columnCount}`,
-    onLayoutChange(snapshot) {
-      saveTableLayout(snapshot.tableId, snapshot.widths, snapshot.pinnedColumns);
-    },
-    resolveColumnWidths(tableId, columnCount) {
-      return loadTableLayout(tableId, columnCount); // 例如 [220, "auto", 140]
-    },
+import type { TableLayoutOptions, TableWidthStorage } from "@jot-md/editor/table";
+
+const storage: TableWidthStorage = {
+  load(key) {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
   },
+  save(key, preference) {
+    if (preference) localStorage.setItem(key, JSON.stringify(preference));
+    else localStorage.removeItem(key);
+  },
+};
+
+function tableOptions(documentKey: string, identify: (offset: number) => string | undefined): TableLayoutOptions {
+  return {
+    mode: "adaptive",
+    resolveTableKey({ sourceRange }) {
+      const table = identify(sourceRange.from);
+      return table && JSON.stringify(["table-v1", documentKey, table]);
+    },
+    widthStorage: storage,
+  };
 }
 ```
+
+`identify` 应在已解析的文档结构中查找稳定标识，例如章节和表头的指纹。无法区分同名表格时返回 `undefined` 可跳过持久化。单独使用偏移量或运行时 ID 无法保证跨会话稳定。异步存储可提前加载当前文档的偏好，`load` 同步读内存，`save` 异步提交。
+
+`TableWidthPreference` 仅含列数 `columns`、基准宽度 `basis` 和手动调整的 `widths`（列下标、CSS 像素宽度）。`basis` 为正时按可用宽度缩放，零表示保留像素值。拖动松手或键盘调整后才保存，重置时传入 `null`。自动测量、滚动和缩放不会写入。Markdown 内容保持不变。旧的 `resolveColumnWidths` 仍可提供像素值或 `"auto"`，`onLayoutChange` 继续提供包含自动测量的完整布局快照。
 
 ## 组件间焦点导航
 

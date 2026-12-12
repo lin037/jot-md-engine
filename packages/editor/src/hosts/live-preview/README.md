@@ -21,4 +21,8 @@
 
 During rapid input or paste bursts, CodeMirror may advance ahead of Worker confirmation. Untouched widgets remain mounted while position-sensitive table actions pause until revisions catch up, and out-of-date projection patches are discarded automatically.
 
-`SyntaxBlockIndex` resolves visible root blocks, `ProjectionStore` fetches only the needed windows, `layout/pretext` estimates off-screen block heights, and `ResizeObserver` triggers CodeMirror re-measurement once widgets settle in the DOM.
+`SyntaxBlockIndex` resolves visible root blocks, `ProjectionStore` fetches only the needed windows, and `layout/pretext` estimates off-screen block heights. The browser's measured geometry takes over once the DOM is mounted.
+
+During scrolling, Live Preview measures window changes and asynchronous widget layout changes before paint. If CodeMirror's measurement still moves an already-painted element, the host corrects only the residual displacement of that same element, relative to the user's new scroll position. Native input and composition stay with CodeMirror, and a commit preserving a visible caret or an explicit destination does not compete with the generic viewport anchor. This applies at the host boundary rather than in individual renderers.
+
+In read-only Preview, the outer virtual list owns the document extent and its end anchor. An inner list can anchor a mounted item only while that item contains the viewport's leading edge; it does not compensate for a change outside its own visible window.

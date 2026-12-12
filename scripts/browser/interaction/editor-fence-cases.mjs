@@ -152,4 +152,22 @@ export async function checkCodeFenceInput(c, key) {
   await load('~~~');
   await enter();
   assert.equal(await source(), '~~~\n');
+
+  await c.evaluate(`(async () => {
+    disposeToolbarEditor();
+    createToolbarEditor(null, {mode:'source', plainTextSource:true});
+    await toolbarEditor.open();
+  })()`);
+  for (const [mode, line, expected] of [
+    ['source', '~~~', '~~~\n'],
+    ['source', '- item', '- item\n'],
+    ['live-preview', '~~~', '~~~\n\n~~~'],
+    ['source', '~~~', '~~~\n'],
+  ]) {
+    await c.evaluate(`toolbarEditor.setMode(${JSON.stringify(mode)})`);
+    await load(line);
+    await enter();
+    await settled();
+    assert.equal(await source(), expected, mode + ' handles ' + line);
+  }
 }

@@ -16,6 +16,8 @@
 - [多语言（i18n）](#多语言i18n)
 - [多标签页撤销历史](#多标签页撤销历史)
 - [样式与排版定制](#样式与排版定制)
+- [表格列宽](#表格列宽)
+- [静态文档渲染](#静态文档渲染)
 - [事件与子路径导出](#事件与子路径导出)
 - [常见问题排查](#常见问题排查)
 
@@ -179,6 +181,7 @@ export function NoteEditor({ id, initialSource }: { id: string; initialSource: s
 | `preview` | 只读的虚拟化 Markdown 预览视图。 |
 | `pretext` | 布局诊断视图：以占位块展示离屏估算高度，用于排查长文档排版尺寸。 |
 
+- **编辑纯文本**时可设置 `{ mode: "source", plainTextSource: true }`。源码视图会关闭 Markdown 高亮、列表续写、代码围栏补全和粘贴图片时的自动转换。搜索和撤销仍可用，主动执行格式命令仍会插入 Markdown 标记。切换到即时预览后恢复 Markdown 编辑。
 - **切换视图**：`await editor.setMode("live-preview")`，或在双栏模式下通过 `await editor.setSurfaceMode("pretext")` 切换右侧视图。
 - **只读控制**：
   - `editor.setReadOnly(true)`（或初始化时 `input: { readOnly: true }`）会保留 CodeMirror 选区与搜索能力但禁止修改，可通过 `editor.canEdit` 查询当前是否允许编辑。
@@ -394,6 +397,21 @@ await editor.setTheme({
 
 字号、行高、内边距和代码换行方式请务必通过 `theme.layout` 或 `editor.setLayoutStyle()` 设置，确保离屏估算高度与实际 DOM 高度一致。外部字体加载完成后可调用 `await editor.invalidateLayout()` 重新测量。完整 CSS 变量与类名见 [主题与布局定制](theming.md)。
 
+## 表格列宽
+
+将 `surface.table.mode` 设为 `"adaptive"`，表格会按内容分配宽度。拖动表头分隔线会调整相邻两列。宿主可以用 `resolveTableKey` 和 `widthStorage` 保存并恢复手动列宽，具体用法见[表格配置示例](editor.md#表格交互与列宽)。`@jot-md/editor/table` 导出 `TableLayoutOptions`、`TableWidthPreference` 和 `TableWidthStorage` 类型。
+
+## 静态文档渲染
+
+从 `@jot-md/editor/render` 导入 `StaticDocumentRenderer`，无需挂载编辑器即可渲染文档。传入完整展开的投影（不能有延迟加载的子节点），以及**同一已确认修订**的规范化源码。按文档顺序将 `mount(node)` 返回的元素加入 `root`；将 `root` 接入页面、设置目标宽度并应用宿主样式后，再调用 `prepare(signal)`。
+
+要在静态预览中沿用编辑时的列宽，请给渲染器传入 `table: { resolveTableKey, widthStorage: { load } }`，对当前文档快照使用相同的表格标识。渲染器挂载时只读取偏好，按页面宽度缩放列宽。找不到偏好、数据无效或列数变化时，自动计算列宽。
+
+- `prepare(signal)` 先测量布局，等待已注册的代码高亮、静态代码块插件和当前的 `document.fonts.ready`，再测量一次。插件渲染失败时保留可读源码，并给对应块标记 `data-jot-static-fallback`；调用成功不代表每个插件都渲染成功。
+- `prepare` 不等图片加载或解码、之后才请求的字体，也不等 `renderMath` 发起的异步更新。需要同步生成公式 DOM 时，使用 `createKaTeXRenderer()` 并加载 `@jot-md/editor/math.css`。其他资源的等待、分页、打印和截图都由宿主负责。
+- `layout()` 只重测已挂载的 DOM；`refreshDiagrams(signal)` 只重跑声明了 `staticOutput: true` 的插件，不重测布局，也不等其他资源。宽度变化时先调用 `layout()`，需要时再刷新图表。
+- 取消后，`prepare` 和 `refreshDiagrams` 会立即以 `signal.reason` 拒绝，不等未完成的插件，也不撤回已经应用的内容。组件会丢弃取消后才返回的结果；插件应监听 `signal` 并返回未挂载的节点，不要自行改写已挂载的块。用新调用替换旧调用时，先取消旧调用。
+
 ## 事件与子路径导出
 
 | 需求 | 接口 |
@@ -403,6 +421,8 @@ await editor.setTheme({
 | 监听本地输入事务 | `input.onInputTransaction` |
 | 观测会话状态与耗时指标 | `editor.subscribe(...)`、`editor.events.subscribe(...)`、`observability.onOperation` |
 | 表格编程操作与列宽控制 | `editor.insertTable()`、`editor.replaceTableCell()`、`editor.setTableColumnWidth()`、`editor.resetTableLayout()` |
+
+只展示性能指标时可设置 `observability: { detail: "summary", maxOperations: 64 }`。默认使用 `"full"`，保留 200 次操作。精简模式保留标识、耗时、计数与最新分析状态，省略编辑原文、文档补丁和阶段详情，渲染补丁与分析更新数组留空。每次操作只保留最近一次渲染和分析阶段。该设置对实时操作回调与 `editor.events.snapshot` 同时生效，不影响正文变更通知和撤销历史。
 
 <details>
 <summary>全部子路径导出说明</summary>
@@ -419,7 +439,8 @@ await editor.setTheme({
 | `@jot-md/editor/mermaid/elk` | `adaptiveFlowcharts` 布局预设与按需加载函数 `loadMermaid` |
 | `@jot-md/editor/math` · `/math/lazy` | `createKaTeXRenderer`、`createLazyKaTeXRenderer` |
 | `@jot-md/editor/component` · `/commands` · `/table` | 组件、命令注册表与表格命令导出 |
-| `@jot-md/editor/adapter` · `/source` · `/preview` · `/render` · `/observability` | 底层会话、宿主视图、渲染运行时与可观测性接口 |
+| `@jot-md/editor/render` | `StaticDocumentRenderer` 与底层 DOM 渲染 |
+| `@jot-md/editor/adapter` · `/source` · `/preview` · `/observability` | 底层会话、宿主视图与可观测性接口 |
 | `@jot-md/editor/styles.css` · `/core.css` · `/math.css` | 样式表文件 |
 
 </details>

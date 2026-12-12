@@ -10,6 +10,7 @@ import {
   beginLivePreviewPointerSelection,
   cancelLivePreviewPointerSelection,
 } from "./pointer-selection.js";
+import { measureLivePreviewLayout } from "./viewport.js";
 
 /**
  * CodeMirror 的唯一 widget 桥接。
@@ -178,11 +179,7 @@ export class LivePreviewWidget extends WidgetType {
         `${blockGapPixels(view)}px`,
       );
     }
-    if (
-      this.#descriptor.block ||
-      this.#descriptor.kind === "image" ||
-      this.#descriptor.kind === "inline-math"
-    ) this.#observeGeometry(element, view);
+    this.#observeGeometry(element, view);
     element.addEventListener("mousedown", (event) => {
       const current = widgetOwners.get(element);
       if (current === undefined) return;
@@ -307,7 +304,7 @@ export class LivePreviewWidget extends WidgetType {
     this.#mounted = false;
     this.#element = undefined;
     widgetOwners.delete(dom);
-    geometryObservers.get(dom)?.disconnect();
+    geometryObservers.get(dom)?.unobserve(dom);
     geometryObservers.delete(dom);
     measuredHeights.delete(dom);
     if (this.#descriptor.inPlaceUpdate === true) {
@@ -346,46 +343,48 @@ export class LivePreviewWidget extends WidgetType {
 
   #observeGeometry(element: HTMLElement, view: EditorView): void {
     const ResizeObserverType = element.ownerDocument.defaultView?.ResizeObserver;
-    const requestMeasure = () => {
-      const current = widgetOwners.get(element);
-      if (current === undefined || (current.#descriptor.inPlaceUpdate === true && !element.hasChildNodes())) return;
-      // Inline image/math widgets replace source inside a real CodeMirror line.
-      // The line shell also owns its root-block padding/boundary, so caching only
-      // the child element under-reserves the active source shell (5px with the
-      // default metrics). Block widgets already own their complete border box.
-      const measured = current.#descriptor.block
-        ? element
-        : element.closest<HTMLElement>(".cm-line") ?? element;
-      const height = Math.round(measured.getBoundingClientRect().height * 100) / 100;
-      const previous = measuredHeights.get(element) ?? -1;
-      if (height <= 0) return;
-      measuredHeights.set(element, height);
-      if (current.#descriptor.kind !== "plugin-block" || element.dataset["jotPluginState"] === "ready") {
-        rememberRenderedHeight(current.#runtime, current.#descriptor.node, height);
-      }
-      if (current.#descriptor.inPlaceUpdate === true) {
-        const heights = inPlaceMeasuredHeights.get(current.#runtime) ?? new Map<string, number>();
-        heights.set(inPlaceGeometryKey(current.#descriptor), height);
-        inPlaceMeasuredHeights.set(current.#runtime, heights);
-      }
-      if (Math.abs(height - previous) < 0.25) return;
-      // requestMeasure 而不是同步 dispatch：CodeMirror 会在自己的 measurement
-      // phase 重算 block widget 的垂直布局，避免图片、KaTeX、TableGrid 等异步
-      // 高度变化和 viewport/projection 形成反馈环。
-      view.requestMeasure({
-        key: element,
-        read: () => undefined,
-      });
-    };
     if (ResizeObserverType === undefined) {
-      queueMicrotask(requestMeasure);
+      queueMicrotask(() => {
+        const owner = widgetOwners.get(element);
+        if (owner !== undefined && owner.#measureGeometry(element)) view.requestMeasure();
+      });
       return;
     }
-    geometryObservers.get(element)?.disconnect();
-    const observer = new ResizeObserverType(requestMeasure);
+    let observer = viewGeometryObservers.get(view);
+    if (observer === undefined) {
+      observer = new ResizeObserverType(entries => {
+        let changed = false;
+        for (const { target } of entries) {
+          const widget = target as HTMLElement;
+          const owner = widgetOwners.get(widget);
+          if (owner !== undefined && owner.#measureGeometry(widget)) changed = true;
+        }
+        if (changed && view.dom.isConnected) measureLivePreviewLayout(view);
+      });
+      viewGeometryObservers.set(view, observer);
+    }
     geometryObservers.set(element, observer);
-    observer.observe(element);
-    queueMicrotask(requestMeasure);
+    observer.observe(element, { box: "border-box" });
+  }
+
+  #measureGeometry(element: HTMLElement): boolean {
+    if (!element.isConnected || (this.#descriptor.inPlaceUpdate === true && !element.hasChildNodes())) return false;
+    // Inline widgets contribute the geometry of their containing native line.
+    // Block widgets already own their complete border box.
+    const measured = this.#descriptor.block ? element : element.closest<HTMLElement>(".cm-line") ?? element;
+    const height = Math.round(measured.getBoundingClientRect().height * 100) / 100;
+    const previous = measuredHeights.get(element) ?? -1;
+    if (height <= 0) return false;
+    measuredHeights.set(element, height);
+    if (this.#descriptor.kind !== "plugin-block" || element.dataset["jotPluginState"] === "ready") {
+      rememberRenderedHeight(this.#runtime, this.#descriptor.node, height);
+    }
+    if (this.#descriptor.inPlaceUpdate === true) {
+      const heights = inPlaceMeasuredHeights.get(this.#runtime) ?? new Map<string, number>();
+      heights.set(inPlaceGeometryKey(this.#descriptor), height);
+      inPlaceMeasuredHeights.set(this.#runtime, heights);
+    }
+    return Math.abs(height - previous) >= 0.25;
   }
 }
 
@@ -395,6 +394,7 @@ export class LivePreviewWidget extends WidgetType {
  * shell, not a particular transient widget descriptor instance.
  */
 const geometryObservers = new WeakMap<HTMLElement, ResizeObserver>();
+const viewGeometryObservers = new WeakMap<EditorView, ResizeObserver>();
 const widgetOwners = new WeakMap<HTMLElement, LivePreviewWidget>();
 const measuredHeights = new WeakMap<HTMLElement, number>();
 /**

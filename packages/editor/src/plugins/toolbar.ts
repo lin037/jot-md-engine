@@ -142,10 +142,7 @@ export function createToolbarPlugin(options: ToolbarOptions = {}): MarkdownEdito
               return;
             }
             closePicker();
-            void run(editing, async () => {
-              if (id === "search.open" && editor.inputPane.hidden) await editor.setMode("live-preview");
-              return editor.executeCommand(id, undefined, keepViewport);
-            });
+            void run(editing, () => editor.executeCommand(id, undefined, keepViewport));
           });
           group.append(button);
           return { id, button, picker, label };
@@ -192,8 +189,7 @@ export function createToolbarPlugin(options: ToolbarOptions = {}): MarkdownEdito
       });
 
       function requiresEdit(id: string): boolean {
-        return Object.hasOwn(pickerTypes, id) ||
-          (id !== "search.open" && editor.commands.command(id)?.requiresInput !== false);
+        return Object.hasOwn(pickerTypes, id) || editor.commands.command(id)?.requiresInput !== false;
       }
 
       function isAvailable(editing: boolean): boolean {

@@ -131,7 +131,10 @@ try {
   })()`);
   await waitForEvaluation(client, `document.querySelector('#status').dataset.state==='complete' && !!document.querySelector('.jot-plugin-block[data-jot-plugin-state="ready"] svg')`, 60_000);
   const nodeFill = `getComputedStyle(document.querySelector('.jot-mermaid[data-jot-mermaid-theme="base"] .node rect')).fill`;
-  assert.equal(await client.evaluate(nodeFill), 'rgb(232, 240, 232)', 'the light chart uses the Demo palette');
+  // The insert control and diagram nodes share the host's --control-hover token.
+  const palette = "getComputedStyle(document.querySelector('#insert')).backgroundColor";
+  const light = await client.evaluate(palette);
+  assert.equal(await client.evaluate(nodeFill), light, 'the light chart uses the Demo palette');
   await client.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
   const initial = await client.evaluate(`({samples:pageSamples,stages:stageEvents,calls:renderCalls,source:document.querySelector('.cm-content').cmTile.root.view.state.doc.toString()})`);
   evidence.push({ case: 'diagram-render', ...initial });
@@ -175,7 +178,8 @@ try {
   const pageScroll = await client.evaluate(`(()=>{window.extraPage=document.createElement('div');extraPage.style.height='240px';extraPage.textContent='page overflow fixture';document.body.append(extraPage);const e=document.scrollingElement,hasOverflow=e.scrollHeight>e.clientHeight;window.scrollTo(0,100);window.pageSamples=[];samplePage('scroll-baseline');return{hasOverflow,top:e.scrollTop,height:e.scrollHeight,left:document.querySelector('#editor-root').getBoundingClientRect().left}})()`);
   assert(pageScroll.hasOverflow && pageScroll.top > 0, 'genuine page overflow remains scrollable');
   await client.evaluate(`document.querySelector('#theme').click()`);
-  await waitForEvaluation(client, `document.querySelector('.jot-mermaid .node rect') && ${nodeFill}==='rgb(46, 70, 58)' && ${production ? "stageEvents.filter(event=>event.stage && event.connected).length>=2" : "renderCalls.length>=2"}`, 60_000);
+  assert.notEqual(await client.evaluate(palette), light, 'theme switch changes the Demo palette');
+  await waitForEvaluation(client, `document.querySelector('.jot-mermaid .node rect') && ${nodeFill}===${palette} && ${production ? "stageEvents.filter(event=>event.stage && event.connected).length>=2" : "renderCalls.length>=2"}`, 60_000);
   const scrollingRender = await client.evaluate(`({samples:pageSamples,calls:renderCalls.length,top:document.scrollingElement.scrollTop})`);
   assert(scrollingRender.samples.every((sample) => sample.height === pageScroll.height && Math.abs(sample.left - pageScroll.left) < 1), 'an existing page scrollbar remains stable during a new diagram render');
   assert(scrollingRender.samples.every((sample) => sample.scrollTop === pageScroll.top), 'diagram rendering does not temporarily move the page');
@@ -329,14 +333,20 @@ try {
   })()`);
   await drag([780, 765, 750, 740]);
   assert.deepEqual(await client.evaluate('diagramChanges'), {stages:0, commits:0, loading:0});
-  await drag([300]);
+  // The same labels can fit two columns in 300px with Linux fallback fonts.
+  // Size the pane from the unscaled nodes so it fits one column on either host.
+  const nodeWidths = await client.evaluate(`[...document.querySelectorAll('.jot-mermaid g.node')].map(node => node.getBBox().width)`);
+  const narrowWidth = Math.round(Math.max(...nodeWidths) * 1.6);
+  assert(narrowWidth > 0 && narrowWidth < 2 * Math.min(...nodeWidths), 'two nodes cannot fit side by side');
+  await drag([narrowWidth]);
   await waitForEvaluation(client, 'diagramChanges.commits === 1', 15_000);
   const narrow = await positions();
   assert(narrow.every((p, i) => i === 0 || p.y > narrow[i - 1].y), `the narrow pane keeps a single column: ${JSON.stringify({ narrow, size: await geometry() })}`);
   const narrowSize = await geometry();
+  assert.equal(narrowSize.viewport, narrowWidth);
   assert(Math.abs(narrowSize.natural - narrowSize.rendered) < 1 && narrowSize.overflowX <= 1);
   assert(Math.abs(narrowSize.labelPx - chainSize.labelPx) < .1, 'changing column count preserves the effective label font size');
-  await drag([290, 280, 270, 740]);
+  await drag([narrowWidth - 10, narrowWidth - 20, narrowWidth - 30, 740]);
   await waitForEvaluation(client, 'diagramChanges.commits === 2', 15_000);
   assert.deepEqual(await positions(), chainLayout);
   const changes = await client.evaluate('diagramChanges');

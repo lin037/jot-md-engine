@@ -71,6 +71,10 @@ export class LivePreviewPreTextEstimator {
     this.#options = options;
     this.#layout?.clear();
     this.#style = undefined;
+    this.invalidateGeometry();
+  }
+
+  invalidateGeometry(): void {
     this.#geometryCache.clear();
   }
 

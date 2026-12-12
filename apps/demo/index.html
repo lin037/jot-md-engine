@@ -10,13 +10,15 @@
     <main class="app">
       <header class="app-header">
         <div class="header-inner">
-          <div class="identity"><img id="brand-logo" alt="" width="30" height="30" /><h1>Jot Markdown</h1></div>
+          <div class="identity"><img id="brand-logo" alt="" width="30" height="30" /><h1>Jot Markdown</h1>
+            <a class="package-link" href="https://github.com/lin037/jot-md-engine/tree/main/packages/editor" target="_blank" rel="noopener">@jot-md/editor ↗</a>
+            <a class="desktop-link" href="https://lin037.github.io/jotiva/" target="_blank" rel="noopener">Jotiva ↗</a></div>
           <nav class="header-actions" aria-label="工作台面板" data-i18n-aria-label="navAriaLabel">
             <button id="open-shortcuts" type="button" aria-haspopup="dialog" data-i18n="navShortcuts" disabled>快捷键</button>
             <button id="open-outline" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navOutline" disabled>大纲</button>
             <button id="open-style" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navStyle" disabled>样式</button>
-            <button id="open-export" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navExport" disabled>导出</button>
             <button id="open-performance" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navPerformance" disabled>性能监控</button>
+            <button id="open-export" type="button" aria-controls="inspector" aria-expanded="false" data-i18n="navExport" disabled>导出</button>
           </nav>
         </div>
       </header>
@@ -45,6 +47,7 @@
             <option value="table" data-i18n="sampleTable">2,000 行大表格</option>
             <option value="code" data-i18n="sampleCode">10,000 行代码块</option>
             <option value="inline-task" data-i18n="sampleInlineTask">待办与行内语法</option>
+            <option value="travel" data-i18n="travel">旅行手记</option>
             <option value="mermaid" data-i18n="sampleMermaid">Mermaid 流程图</option>
           </select></label>
           <div class="sample-actions">
@@ -72,12 +75,15 @@
                 <option value="sans" data-i18n="styleFontSans" selected>系统无衬线</option>
                 <option value="serif" data-i18n="styleFontSerif">衬线体</option>
                 <option value="mono" data-i18n="styleFontMono">等宽字体</option>
+                <option value="maple">Maple Mono</option><option value="jetbrains">JetBrains Mono</option><option value="lora">Lora</option>
               </select></label>
+              <button type="button" id="import-font" data-i18n="importFont">导入字体</button>
+              <input type="file" id="font-file" hidden accept=".ttf,.otf" />
               <label><span data-i18n="styleCodeWrap">代码折行</span> <select id="code-wrap" disabled>
                 <option value="scroll" data-i18n="styleCodeScroll">横向滚动</option>
                 <option value="wrap" data-i18n="styleCodeWrapOption">自动换行</option>
               </select></label>
-              <label><span data-i18n="styleFontSize">字号</span> <input id="font-size" type="number" min="14" max="26" value="17" /></label>
+              <label><span data-i18n="styleFontSize">字号</span> <input id="font-size" type="number" min="14" max="26" value="15" /></label>
               <button id="theme" type="button" aria-pressed="false" data-i18n="styleThemeDark">深色主题</button>
               <label class="typewriter-option"><input id="typewriter" type="checkbox" disabled /> <span data-i18n="styleTypewriter">打字机模式</span></label>
             </div>
@@ -101,6 +107,11 @@
           </section>
           <section id="performance-panel" class="panel-body" hidden>
             <button id="load-large" type="button" class="action" data-i18n="perfLoadLarge">加载 1 MiB 压力测试文档</button>
+            <figure class="latency-chart">
+              <figcaption><span data-i18n="perfTrend">输入同步趋势</span><span id="latency-count"></span></figcaption>
+              <div id="latency-bars" aria-hidden="true"></div>
+              <div id="latency-stats"></div>
+            </figure>
             <dl class="performance-metrics">
               <div>
                 <dt><button type="button" aria-describedby="hint-confirm" aria-expanded="false" data-i18n="perfConfirmLabel">输入同步耗时</button>
@@ -118,6 +129,21 @@
                 <dd id="metric-plan">—</dd>
               </div>
               <div>
+                <dt><button type="button" aria-describedby="hint-wire" aria-expanded="false" data-i18n="perfWireLabel"></button>
+                  <span role="tooltip" id="hint-wire" data-i18n="perfWireHint"></span></dt>
+                <dd id="metric-wire">—</dd>
+              </div>
+              <div>
+                <dt><button type="button" aria-describedby="hint-nodes" aria-expanded="false" data-i18n="perfNodesLabel"></button>
+                  <span role="tooltip" id="hint-nodes" data-i18n="perfNodesHint"></span></dt>
+                <dd id="metric-nodes">—</dd>
+              </div>
+              <div>
+                <dt><button type="button" aria-describedby="hint-blocks" aria-expanded="false" data-i18n="perfBlocksLabel"></button>
+                  <span role="tooltip" id="hint-blocks" data-i18n="perfBlocksHint"></span></dt>
+                <dd id="metric-blocks">—</dd>
+              </div>
+              <div>
                 <dt><button type="button" aria-describedby="hint-rows" aria-expanded="false" data-i18n="perfRowsLabel">DOM 行数 / 全文行数</button>
                   <span role="tooltip" id="hint-rows" data-i18n="perfRowsHint">体现虚拟滚动效果：左侧为实际挂载到页面的 DOM 行数（含缓冲区），右侧为全文总行数。只读视图按顶层内容块计数。</span></dt>
                 <dd id="metric-rows">—</dd>
@@ -128,6 +154,7 @@
                 <dd id="metric-heap">—</dd>
               </div>
             </dl>
+            <div id="export-timings"></div>
             <h3 data-i18n="perfRecentTitle">最近引擎事件</h3>
             <ol id="runtime-log" class="runtime-log" aria-label="最近编辑器引擎事件" data-i18n-aria-label="perfRecentAriaLabel"></ol>
           </section>
@@ -140,10 +167,11 @@
                   <option value="large" data-i18n="exportPresetLarge">大字阅读</option>
                 </select></label>
                 <label><span data-i18n="exportPaper">纸张</span> <select name="paper">
-                  <option>A4</option><option>Letter</option><option>A5</option>
+                  <option>A4</option><option>A3</option><option>A5</option><option>B4</option><option>B5</option><option>Letter</option><option>Legal</option>
                 </select></label>
                 <label><span data-i18n="exportFont">字体</span> <select name="font">
                   <option value="sans" data-i18n="exportFontSans">无衬线</option><option value="serif" data-i18n="exportFontSerif">衬线</option>
+                  <option value="jetbrains">JetBrains Mono</option><option value="lora">Lora</option>
                 </select></label>
                 <label><span data-i18n="exportFontSize">字号</span> <select name="fontSize">
                   <option value="small" data-i18n="exportSizeSmall">小</option>
@@ -152,17 +180,37 @@
                 </select></label>
                 <label><span data-i18n="exportColumns">分栏</span> <select name="columns">
                   <option value="single" data-i18n="exportColumnsSingle">单栏</option><option value="double" data-i18n="exportColumnsDouble">双栏</option>
+                  <option value="triple" data-i18n="exportColumnsTriple">三栏</option><option value="quad" data-i18n="exportColumnsQuad">四栏</option>
                 </select></label>
               </div>
               <div class="export-actions">
-                <button id="save-pdf" class="action" type="button" data-i18n="exportPrint" disabled>打印 / 保存 PDF</button>
+                <button id="preview-pdf" class="action" type="button" data-i18n="pdfPreview" disabled>预览 PDF</button>
+                <button id="save-pdf" type="button" data-i18n="exportPrint" disabled>浏览器打印</button>
                 <output id="export-status" role="status" data-i18n="exportReading">正在读取文档…</output>
               </div>
             </form>
+            <button type="button" id="export-full" data-i18n="printFull" hidden>草稿仅显示开头，点击加载全文</button>
+            <div id="export-widths" hidden>
+              <div class="width-heading">
+                <span data-i18n="printWidths">导出列宽</span>
+                <span id="width-count"></span>
+                <div id="width-pages" hidden>
+                  <button type="button" data-i18n-aria-label="printPrev">‹</button>
+                  <output></output>
+                  <button type="button" data-i18n-aria-label="printNext">›</button>
+                </div>
+              </div>
+              <div id="width-list" role="group" data-i18n-aria-label="printHint"></div>
+            </div>
             <figure class="export-preview">
-              <figcaption data-i18n="exportPreviewCaption">第 1 页预览</figcaption>
+              <figcaption>
+                <span data-i18n="exportPreviewCaption">排版预览</span>
+                <button type="button" id="previous-page" data-i18n-aria-label="printPrev">‹</button>
+                <output id="export-page"></output>
+                <button type="button" id="next-page" data-i18n-aria-label="printNext">›</button>
+              </figcaption>
               <div class="export-preview-viewport">
-                <div id="export-paper" aria-label="导出文档首页预览" data-i18n-aria-label="exportPreviewAriaLabel"></div>
+                <div id="export-paper" aria-label="导出文档预览" data-i18n-aria-label="exportPreviewAriaLabel"></div>
               </div>
             </figure>
           </section>
@@ -173,6 +221,23 @@
         <span id="document-size"></span>
       </footer>
     </main>
+
+    <dialog id="pdf-dialog" aria-labelledby="pdf-title">
+      <header class="panel-header">
+        <h2 id="pdf-title" data-i18n="pdfPreview">预览 PDF</h2>
+        <form method="dialog"><button type="submit" data-i18n="closePanel">关闭</button></form>
+      </header>
+      <div class="pdf-stage">
+        <output id="pdf-status" role="status"></output>
+        <canvas hidden data-i18n-aria-label="pdfPreview"></canvas>
+      </div>
+      <footer>
+        <button id="pdf-back" type="button" data-i18n-aria-label="printPrev" disabled>‹</button>
+        <label id="pdf-nav" hidden><input id="pdf-jump" type="number" min="1" inputmode="numeric" data-i18n-aria-label="pdfPage" /> / <output id="pdf-position"></output></label>
+        <button id="pdf-forward" type="button" data-i18n-aria-label="printNext" disabled>›</button>
+        <a id="pdf-download" download="document.pdf" data-i18n="pdfDownload" hidden>下载 PDF</a>
+      </footer>
+    </dialog>
 
     <dialog id="shortcut-dialog" class="shortcut-dialog" aria-labelledby="shortcut-title">
       <header class="panel-header">

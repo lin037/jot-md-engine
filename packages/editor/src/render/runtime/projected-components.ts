@@ -4,6 +4,7 @@ import type {
   RenderNode,
 } from "@jot-md/editor-protocol";
 import { DomVirtualList } from "../../core/virtual/dom-virtual-list.js";
+import { locateProjectedSource } from "../../adapter/projection-location.js";
 import { tolerateStaleProjection } from "../../components/common/render-utils.js";
 import { highlightSource, requestSourceTokens, type SourceToken } from "../../components/source-highlight/index.js";
 import { clearSourceTokens, paintSourceTokens } from "../../components/source-highlight/dom.js";
@@ -122,6 +123,7 @@ export class ProjectedChildren implements RenderComponent {
         runtime.options.estimatedRowHeight ?? 32,
       ),
       overscanPixels: runtime.options.overscanPixels,
+      locateSourceIndex: locateProjectedSource(runtime.options.session, node.id, axis),
       getItem: (index) => store.nodeAt(node.id, axis, index),
       itemKey: (item) => runtime.key(item),
       loadRange: async (from, toExclusive) => {
@@ -186,6 +188,7 @@ export class ProjectedLines implements RenderComponent {
         runtime.options.estimatedLineHeight ?? 24,
       ),
       overscanPixels: runtime.options.overscanPixels,
+      locateSourceIndex: locateProjectedSource(runtime.options.session, node.id, "source-lines"),
       getItem: (index) => store.nodeAt(node.id, "source-lines", index),
       itemKey: (_item, index) => `${node.id}:source-line:${index}`,
       loadRange: async (from, toExclusive) => {

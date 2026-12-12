@@ -19,9 +19,23 @@ pnpm run benchmark --no-build --scenario cursor-insert --bytes 4194304 --samples
 pnpm run benchmark --no-build --bytes 65536 --samples 1 --output dist/benchmark-reports/smoke.json
 ```
 
-如需指定 Chrome/Chromium 路径，可设置 `CHROME_BIN`。测试报告默认输出至 `dist/benchmark-reports/browser.json`，包含原始采样、中位数/最大值统计、浏览器信息与 Wasm 哈希。
+如需指定 Chrome/Chromium 路径，可设置 `CHROME_BIN`。测试报告默认输出至 `dist/benchmark-reports/browser.json`，包含原始采样、中位数、最近秩 P95 和最大值、浏览器信息与 Wasm 哈希。
 
 用 `--scenario replace-all-fences`、`replace-all-text`、`replace-all-dense` 可单独运行 1 MiB 的围栏、普通文本和连续字符全部替换。连续字符样本在同一行逐字替换。记录命令同步耗时、首次可见时间、可保存时间和从点击到浏览器文件流写入关闭的总耗时，并核对 Rust 快照、文件读回、一次撤销与重做。
+
+## 静态表格排版
+
+`pnpm run benchmark --scenario static-tables --samples 10` 固定使用 200 张两列表格（83,600 字节），忽略 `--bytes`。真实 Worker 完成投影、DOM 挂载后才开始计时。每次布局后读取几何尺寸，最后校验表格铺满容器且正文列更宽。数据不包含解析、PDF 排版、下载和桌面应用启动。
+
+2026-12-12，Apple M3、Chrome 158、1100 × 850，预热 1 次后采样 10 次。对照组在 `bef483c` 上使用同一基准。改动将逐表读写分成统一测量和统一写入，并在同一文档内复用测字画布。小样本的最近秩 P95 等于最大值。[原始样本](static-tables-2026-12-12.json)
+
+| 阶段 | 中位数（毫秒） | P95（毫秒） |
+| --- | ---: | ---: |
+| 首次布局 | 45.05 → 20.65 | 67.1 → 32.0 |
+| 原宽度重复布局 | 4.4 → 1.5 | 6.8 → 1.7 |
+| 缩至 66% 宽 | 41.7 → 11.5 | 62.7 → 15.1 |
+
+第二轮同样采样 10 次，三项中位数依次为 19.40、1.40、11.25 毫秒。
 
 ## 测试场景
 
@@ -45,11 +59,18 @@ pnpm run benchmark --no-build --bytes 65536 --samples 1 --output dist/benchmark-
 
 每个样本记录 `visibleMs`（正文可见）、`openReadyMs`（Worker 确认打开）、`firstInputMs`（首次输入被编辑器接收）、`inputVisibleMs`（输入结果可见）、`saveReadyMs`（首笔编辑可保存）和 `savedMs`（浏览器文件写入完成）。`firstAttemptMs` 记录可见编辑器获得焦点并准备发送首个按键的时间。若首个按键丢失，报告记为 `firstAttemptDropped: 1`，等待打开后重试以保留保存耗时。测试还对比 Worker 快照与文件读回结果，并检查光标位置。
 
+2026-12-12，以上述 M3 和 Chrome 158 运行约 1 MiB 的 [first-edit 样本](first-edit-2026-12-12.json)。预热一次后 5 次均接收首个输入，输入结果可见的中位数 / P95 为 50.1 / 59.0 毫秒，首次可保存为 111.8 / 157.0 毫秒。这是组件基线，不含桌面启动。
+
 ## 指标定义与有效性校验
 
 - `visibleMs`（**画面首次可见**）：从操作触发到页面连续两帧呈现目标内容的时间（记录首帧时刻）。
 - `confirmedMs`（**正文确认可保存**）：从操作触发到 Rust/Wasm Worker 确认修订、宿主可安全读取 `editor.confirmedValue` 的时间。
 - `parsedMs`（**全文解析完成**）：从操作触发到后台增量语法分析覆盖全文的时间。
 - `afterConfirmMs`：`confirmedMs` 与 `parsedMs` 之间的间隔（同时返回时记为 `0`）。
+- `searchCommandMs` 是设置查询和执行查找命令的同步耗时；`afterSearchCommandMs` 是命令返回到命中首次可见的时间，包含视口投影和绘制等待。
 
 每个样本都会检查视口，并核对编辑区和 `confirmedValue` 是否和预期一致。文档开头插入的场景还会读取 Rust 快照，把保存的文件读回来比对。[基准结果](../README.zh-CN.md#浏览器性能基准)
+
+## 操作记录的内存开销
+
+先执行 `pnpm build:editor`，再执行 `node --expose-gc benchmarks/observer-memory.mjs`。脚本分别向两种模式传入 20 次内容各异的 1 MiB ASCII 插入，校验累计输入量和记录中保留的编辑原文长度。回收后的堆增量只用于估算观测器开销，不包括正文、撤销历史与界面。

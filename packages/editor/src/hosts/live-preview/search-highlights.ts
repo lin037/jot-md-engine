@@ -1,7 +1,7 @@
 import type { EditorView } from "@codemirror/view";
 import type { Text } from "@codemirror/state";
 import { getSearchQuery, searchPanelOpen } from "@codemirror/search";
-import { readDomSourceRange, type DomSourceRange } from "../../components/common/dom-position.js";
+import { domTextRange as textRange, readDomSourceRange, type DomSourceRange } from "../../components/common/dom-position.js";
 import { logicalScrollLeft, setLogicalScrollLeft } from "../../components/common/render-utils.js";
 import {
   chunkMayContainMatch,
@@ -86,6 +86,7 @@ export class LivePreviewSearchHighlights {
   readonly #view: EditorView;
   readonly #isCurrent: () => boolean;
   readonly #isSearching: () => boolean;
+  readonly #hasInputFocus: () => boolean;
   readonly #onError: (error: unknown) => void;
   readonly #observer: MutationObserver;
   readonly #marked = new Set<HTMLElement>();
@@ -99,10 +100,11 @@ export class LivePreviewSearchHighlights {
   #disposed = false;
 
   constructor(view: EditorView, isCurrent: () => boolean, isSearching: () => boolean,
-    onError: (error: unknown) => void) {
+    hasInputFocus: () => boolean, onError: (error: unknown) => void) {
     this.#view = view;
     this.#isCurrent = isCurrent;
     this.#isSearching = isSearching;
+    this.#hasInputFocus = hasInputFocus;
     this.#onError = onError;
     this.#observer = new MutationObserver((records) => {
       if (!hasWidgetMutation(records)) return;
@@ -114,6 +116,10 @@ export class LivePreviewSearchHighlights {
       attributeFilter: ["data-jot-source-from", "data-jot-source-to", "data-jot-source-content-from", "data-jot-source-content-to"],
     });
     view.scrollDOM.addEventListener("scroll", this.#onScroll, true);
+    // The table IME is a sibling of the content area. Its focus changes do
+    // not necessarily produce a CodeMirror view update.
+    view.dom.addEventListener("focusin", this.schedule);
+    view.dom.addEventListener("focusout", this.schedule);
   }
 
   readonly schedule = (): void => {
@@ -136,6 +142,8 @@ export class LivePreviewSearchHighlights {
     if (this.#frame !== undefined) this.#view.dom.ownerDocument.defaultView?.cancelAnimationFrame(this.#frame);
     this.#observer.disconnect();
     this.#view.scrollDOM.removeEventListener("scroll", this.#onScroll, true);
+    this.#view.dom.removeEventListener("focusin", this.schedule);
+    this.#view.dom.removeEventListener("focusout", this.schedule);
     this.clear();
   }
 
@@ -201,7 +209,7 @@ export class LivePreviewSearchHighlights {
     const { state, contentDOM } = this.#view;
     const query = getSearchQuery(state);
     const searching = query.valid && (searchPanelOpen(state) || this.#isSearching());
-    const selecting = this.#view.hasFocus && !this.#isSearching() && state.selection.ranges.some(range => !range.empty);
+    const selecting = this.#hasInputFocus() && !this.#isSearching() && state.selection.ranges.some(range => !range.empty);
     if (!this.#isCurrent() || (!searching && !selecting)) return;
     if (searching && !selecting && isKnownSearchMiss(state.doc, query)) return;
     const { anchors, maxPrefixTo, windows } = this.#collectAnchors(state, contentDOM);
@@ -320,25 +328,6 @@ function containsWidget(node: Node): boolean {
   const element = node as Element;
   return element.classList.contains("jot-live-preview-widget") ||
     element.querySelector(".jot-live-preview-widget") !== null;
-}
-
-function textRange(element: HTMLElement, from: number, to: number): Range | undefined {
-  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const range = element.ownerDocument.createRange();
-  let offset = 0, started = false;
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const length = node.textContent?.length ?? 0;
-    if (!started && from <= offset + length) {
-      range.setStart(node, Math.max(0, from - offset));
-      started = true;
-    }
-    if (started && to <= offset + length) {
-      range.setEnd(node, Math.max(0, to - offset));
-      return range;
-    }
-    offset += length;
-  }
-  return undefined;
 }
 
 function supportsHighlights(document: Document): boolean {

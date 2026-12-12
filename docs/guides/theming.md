@@ -136,6 +136,20 @@ Pass `{ rowHeight: 36 }` to `mountOutline` or `createOutlinePlugin` to customize
 - **Toolbar** (`.jot-editor-toolbar`): `--jot-toolbar-background`, `--jot-toolbar-text`, `--jot-toolbar-accent`, `--jot-toolbar-gap`, `--jot-toolbar-padding`, `--jot-toolbar-button-size`, `--jot-toolbar-button-radius`, `--jot-toolbar-icon-size`.
 - **Heading fold controls** (`.jot-heading-fold-button`): `--jot-heading-fold-gutter-width`, `--jot-heading-fold-button-size`, `--jot-heading-fold-color`, `--jot-heading-fold-hover-background`, `--jot-heading-fold-focus-color`, `--jot-heading-fold-offset`, `--jot-heading-fold-opacity`.
 
+### Motion
+
+Set these variables on the editor mount or a parent. Toolbar and image button backgrounds transition over `80ms`. Toolbar pickers and status hints fade in over `100ms`. Both use `ease-out` by default. Use `0ms` for an immediate change. The system’s reduced-motion preference disables these effects even when the theme specifies a duration.
+
+```css
+.my-editor {
+  --jot-motion-control: 60ms;
+  --jot-motion-popup: 0ms;
+  --jot-motion-easing: linear;
+}
+```
+
+The controls accept input immediately. These variables leave the document, caret, scrolling and layout measurements unchanged.
+
 ## Selectors & Layout Guardrails
 
 | Element | CSS Selector |

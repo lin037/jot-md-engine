@@ -12,7 +12,6 @@ import {
 import {
   listLevelFromIndentColumns,
   numberAttribute,
-  rangeAttribute,
   RenderNodeTranslator,
   stringsAttribute,
   type DomRenderContext,
@@ -38,6 +37,7 @@ import {
 } from "./projected-components.js";
 import { cancelSourceHighlight, highlightMathSource } from "../../components/source-highlight/dom.js";
 import { PluginCodeBlock } from "./plugin-code-block.js";
+import { projectedSource } from "../../components/common/projected-source.js";
 
 export interface RenderComponent {
   update(node: RenderNode): void;
@@ -105,6 +105,7 @@ export class RenderRuntime {
       tableId,
       tableOptions,
     );
+    if (tableOptions.resolveTableKey) layout.setStorageKey(resolvedTableKey?.trim());
     if (existing === undefined) {
       this.#tableLayouts.set(key, layout);
       if (this.#tableLayouts.size > 256) {
@@ -153,7 +154,7 @@ export class RenderRuntime {
   resetTableLayout(tableId: string): boolean {
     const layout = this.#tableLayouts.get(`table-layout:${tableId}`) ??
       [...this.#tableLayouts.values()].find((candidate) => candidate.tableId === tableId);
-    if (layout !== undefined) return layout.resetAutoWidths();
+    if (layout !== undefined) return layout.resetUserWidths();
     return this.#pendingTableWidths.delete(tableId);
   }
 
@@ -165,7 +166,7 @@ export class RenderRuntime {
 
   /** Keep mounted shells and user column widths; discard stale geometry only. */
   invalidateLayout(): void {
-    for (const axis of this.#axes.values()) axis.invalidate();
+    for (const axis of this.#axes.values()) axis.invalidateMeasurements();
     for (const layout of this.#tableLayouts.values()) layout.resetAutoWidths(false);
     const roots = [this.#options.root,
       ...this.#options.root.querySelectorAll<HTMLElement>("[data-jot-component]")];
@@ -420,8 +421,7 @@ export class RenderRuntime {
   }
 
   renderMathBlock(node: RenderNode): Node {
-    const range = rangeAttribute(node, "contentRange") ?? node.sourceRange;
-    const source = this.#source(range);
+    const source = projectedSource(node, range => this.#source(range));
     if (this.#options.renderMath !== undefined) {
       return this.#options.renderMath(source, true, this.#options.root.ownerDocument);
     }

@@ -142,7 +142,7 @@ try {
       columnStarts: [...new Set(fragments.filter(rect => rect.left < bounds.right).map(rect => Math.round(rect.left)))].length,
       continues: fragments.at(-1).left >= bounds.right };
   })()`);
-  assert.deepEqual(columns, { clip: "clip", columnStarts: 2, continues: true },
+  assert.deepEqual(columns, { clip: "hidden", columnStarts: 2, continues: true },
     "the first sheet shows its two columns and clips overflow columns");
   await expectPaper("A5", 148, 210, 12);
   await client.evaluate(`(() => {
@@ -279,7 +279,7 @@ try {
       })()`);
       const boxes = await readBoxes();
       assert(!boxes.error, JSON.stringify(boxes));
-      assert.equal(boxes.fontSize, 17, 'Demo typography reaches the actual visible host');
+      assert.equal(boxes.fontSize, 15, 'Demo typography reaches the actual visible host');
       assert.match(boxes.fontFamily, /system-ui/, 'Demo uses the system font in the visible host');
       if (mode !== 'source') assert(Math.abs(boxes.paragraphLineHeight - boxes.fontSize * 22 / 14) < 0.1,
         `Demo uses the font-relative default paragraph metric at ${width}/${mode}`);

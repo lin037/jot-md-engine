@@ -516,3 +516,32 @@ fn document_images_are_source_ordered_and_keep_exact_source_ranges() {
         ]
     );
 }
+
+#[test]
+fn table_distribution_separates_an_outlier_from_repeated_prose() {
+    let mut source = String::from("| Key | Text |\n| --- | --- |\n");
+    for i in 0..100 {
+        let label = if i >= 89 {
+            "x".repeat(200)
+        } else {
+            "id".into()
+        };
+        source.push_str(&format!("| {label} | {} |\n", "例".repeat(80)));
+    }
+    let document =
+        EditorDocument::open(DocumentId("table".into()), &source, Default::default()).unwrap();
+    let root = document
+        .project(&ProjectionRequest {
+            revision: Revision(0),
+            view_revision: 1,
+            slices: vec![slice("0", ProjectionAxis::SyntaxChildren, 0, 1, 0)],
+            mode: ProjectionMode::Hybrid,
+            active_range: None,
+        })
+        .unwrap();
+    let RenderOperation::ReplaceChildren { inserted, .. } = &root.operations[0];
+    assert_eq!(
+        attribute(&inserted[0], "layoutTypicalColumns"),
+        Some(&RenderValue::Numbers(vec![9, 160]))
+    );
+}

@@ -95,6 +95,8 @@ export interface CodeMirrorSourceOptions {
   readonly lineWrapping?: boolean;
   /** Center the current row while typing. Defaults to false. */
   readonly typewriter?: boolean;
+  /** Omit Markdown language, highlighting and structural editing for literal text. */
+  readonly plainText?: boolean;
   /** Complete a standalone opening code fence on Enter. Defaults to true. */
   readonly autoCloseCodeFences?: boolean;
   readonly readOnly?: boolean;
@@ -157,6 +159,8 @@ export class CodeMirrorSource {
   readonly #unsubscribeCommands: () => void;
   readonly #unsubscribeLocale: () => void;
   readonly #editable = new Compartment();
+  readonly #syntax = new Compartment();
+  #plainText: boolean;
   readonly #typewriter = new Compartment();
   readonly #imageInput?: ImageInput;
   readonly #commandBindings = new Compartment();
@@ -176,8 +180,10 @@ export class CodeMirrorSource {
   constructor(
     { history: historySnapshot, ...options }: CodeMirrorSourceOptions,
     awaitDocumentOpen?: () => Promise<void> | undefined,
+    componentExtensions: readonly Extension[] = [],
   ) {
     this.#options = options;
+    this.#plainText = options.plainText ?? false;
     this.#awaitDocumentOpen = awaitDocumentOpen;
     const i18n = editorI18nAt(options.root);
     this.#commands = options.commands ?? createDefaultEditorCommandRegistry();
@@ -211,13 +217,10 @@ export class CodeMirrorSource {
       EditorView.contentAttributes.of({ tabindex: "0" }),
       sourceReadOnlyFilter,
       EditorState.phrases.of(i18n.phrases),
-      sourceSearch(),
-      sourceHighlighting(options.session),
+      sourceSearch(!options.extensions?.length),
       this.#commandBindings.of(keymap.of(this.#commandKeymap())),
+      this.#syntax.of(this.#syntaxExtensions()),
       keymap.of([
-        { key: "Enter", run: view => options.autoCloseCodeFences !== false &&
-          !this.#compositionActive && !this.#compositionCommitPending && completeCodeFence(view, options.session.adapter) },
-        ...markdownEditingKeymap,
         indentWithTab,
         ...defaultKeymap,
         // Document undo/redo belong to the configurable command registry.
@@ -226,20 +229,6 @@ export class CodeMirrorSource {
           (binding.run !== undo || this.#commands.command("history.undo") === undefined) &&
           (binding.run !== redo || this.#commands.command("history.redo") === undefined)),
       ]),
-      markdown({
-        addKeymap: false,
-        extensions: {
-          wrap: (parse, _input, fragments) => {
-            const context = ParseContext.get();
-            if (context?.fragments === fragments && fragments.length > MAX_MARKDOWN_REUSE_FRAGMENTS) {
-              const step = (fragments.length - 1) / (MAX_MARKDOWN_REUSE_FRAGMENTS - 1);
-              context.fragments = Array.from({ length: MAX_MARKDOWN_REUSE_FRAGMENTS },
-                (_, index) => fragments[Math.floor(index * step)]!);
-            }
-            return parse;
-          },
-        },
-      }),
       this.#typewriter.of(options.typewriter === true ? typewriterMode : []),
       this.#editable.of([
         EditorState.readOnly.of(options.readOnly ?? false),
@@ -282,6 +271,7 @@ export class CodeMirrorSource {
       }),
       ...(options.lineWrapping === false ? [] : [EditorView.lineWrapping]),
       ...(options.extensions ?? []),
+      ...componentExtensions,
     ];
     const snapshot = historySnapshot && capturedHistories.get(historySnapshot);
     const restoreHistory = snapshot?.documentId === options.session.adapter.documentId && snapshot.source === source;
@@ -347,7 +337,7 @@ export class CodeMirrorSource {
 
   /** Use the same image handler for mapped input surfaces with their own clipboard target. */
   pasteImages(event: ClipboardEvent): boolean {
-    return !this.#disposed && !this.#compositionActive && !this.#compositionCommitPending &&
+    return !this.#plainText && !this.#disposed && !this.#compositionActive && !this.#compositionCommitPending &&
       (this.#imageInput?.paste(event, this.view) ?? false);
   }
 
@@ -397,6 +387,39 @@ export class CodeMirrorSource {
   focus(): void {
     this.#assertLive();
     this.view.focus();
+  }
+
+  #syntaxExtensions(): Extension {
+    if (this.#plainText) return [];
+    return [
+      sourceHighlighting(this.#options.session),
+      keymap.of([
+        { key: "Enter", run: view => this.#options.autoCloseCodeFences !== false &&
+          !this.#compositionActive && !this.#compositionCommitPending && completeCodeFence(view, this.#options.session.adapter) },
+        ...markdownEditingKeymap,
+      ]),
+      markdown({
+        addKeymap: false,
+        extensions: {
+          wrap: (parse, _input, fragments) => {
+            const context = ParseContext.get();
+            if (context?.fragments === fragments && fragments.length > MAX_MARKDOWN_REUSE_FRAGMENTS) {
+              const step = (fragments.length - 1) / (MAX_MARKDOWN_REUSE_FRAGMENTS - 1);
+              context.fragments = Array.from({ length: MAX_MARKDOWN_REUSE_FRAGMENTS },
+                (_, index) => fragments[Math.floor(index * step)]!);
+            }
+            return parse;
+          },
+        },
+      }),
+    ];
+  }
+
+  setPlainText(enabled: boolean): void {
+    this.#assertLive();
+    if (this.#plainText === enabled) return;
+    this.#plainText = enabled;
+    this.view.dispatch({ effects: this.#syntax.reconfigure(this.#syntaxExtensions()) });
   }
 
   setTypewriterMode(enabled: boolean): void {
@@ -535,7 +558,7 @@ export class CodeMirrorSource {
   // Live Preview loads visible quote rows itself. Source and split views need
   // just the active row to distinguish a quoted list from code with list-like text.
   #loadSelectedQuoteRow(view: EditorView): void {
-    if (view.state.readOnly || view.contentDOM.classList.contains("jot-live-preview-content")) return;
+    if (this.#plainText || view.state.readOnly || view.contentDOM.classList.contains("jot-live-preview-content")) return;
     const line = view.state.doc.lineAt(view.state.selection.main.head);
     if (!/^ {0,3}>/u.test(view.state.doc.sliceString(line.from, Math.min(line.from + 4, line.to)))) return;
     const { session } = this.#options;

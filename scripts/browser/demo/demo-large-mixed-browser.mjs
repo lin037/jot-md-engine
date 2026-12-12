@@ -183,13 +183,25 @@ try {
   evidence.push({case:'long-physical-line',utf16:longLine});
   }
 
-  const foldOffset=original.indexOf('## 混合记录 0140');
+  const foldTitle='混合记录 0140';
+  const foldOffset=original.indexOf('## '+foldTitle);
   assert(foldOffset>=0,'the mixed document contains the fold target');
-  // 先展开目标位置的虚拟窗口。视口上方的表格和引用会在挂载后重新测量。
-  await c.evaluate(`view.dispatch({selection:{anchor:${foldOffset}},effects:view.constructor.scrollIntoView(${foldOffset},{y:'center'})});window.mixedFoldScrolls=0`);
+  // 通过 Demo 大纲跳转。直接向 CodeMirror 发送一次滚动指令会绕过组件在
+  // 图片和表格完成测量前对目标行的定位，偶尔停在相邻章节。
+  await c.evaluate(`document.querySelector('#open-outline').click();window.mixedFoldScrolls=0`);
+  await wait(`(()=>{
+    const nav=document.querySelector('#outline-panel .jot-outline');
+    const last=nav?.querySelector('.jot-outline__row:last-child');
+    if(!last)return false;
+    const target=[...nav.querySelectorAll('.jot-outline__row')].find(row=>row.textContent===${JSON.stringify(foldTitle)});
+    if(target){target.click();return true}
+    nav.scrollTop=Number(last.dataset.index)*last.getBoundingClientRect().height;
+    return false;
+  })()`,60000);
+  await wait(`view.state.selection.main.head===${foldOffset}`,60000);
   await wait(`(async()=>{
     const measure=()=>{
-      const line=[...view.contentDOM.querySelectorAll('.cm-line')].find(n=>n.textContent.includes('混合记录 0140'));
+      const line=[...view.contentDOM.querySelectorAll('.cm-line')].find(n=>n.textContent.includes(${JSON.stringify(foldTitle)}));
       const row=line?.getBoundingClientRect(),pane=view.scrollDOM.getBoundingClientRect();
       if(!row)return;
       const button=[...document.querySelectorAll('.jot-heading-fold-gutter button[data-jot-fold-id]')].find(n=>{
@@ -239,6 +251,7 @@ try {
   await pointer(unfoldPoint);
   await wait(`${foldButton}?.getAttribute('aria-expanded')==='true'`,60000);
   assert.equal(await getSource(),original,'unfolding preserves the mixed document');
+  await c.evaluate(`document.querySelector('#open-outline').click()`);
   evidence.push({case:'mixed-heading-fold-and-expand'});
 
   for(const ratio of [.13,.5,.87,.25]) {

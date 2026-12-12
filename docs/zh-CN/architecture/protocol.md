@@ -51,3 +51,9 @@ Jot 主线程、Web Worker 与 Rust/Wasm 引擎之间通过 **v1** 协议通信�
 - `AnalysisState` 包含 `"pending"`（附带 `confirmedRanges`）、`"complete"`、`"cancelled"` 与 `"failed"` 状态。
 - 可见区域提示会动态提升视口附近未解析区域的优先级。
 - 投影数据仅代表请求的局部窗口；源码型节点仅携带 `sourceRange`，由前端直接从本地文本切片读取。应用任何投影补丁前，必须校验 `generation` 与 `revision` 是否仍与当前会话一致。
+
+## 静态文档渲染
+
+静态渲染读取同一修订的 `syntax-children` 投影和源码。`source-line`、`quote-line`、大纲与未确认区域的 `dirty-source` 属于派生视图。普通语法节点使用共享 DOM 翻译器。注册组件按 `MarkdownComponentDefinition.capabilities.static` 渲染，表格、围栏和块公式沿用已确认模型。代码插件通过 `staticOutput` 声明可在静态宿主渲染，失败时保留围栏正文。
+
+增加或调整节点时，须核对静态渲染是否保留语义、子节点和必要属性，并覆盖嵌套组合。`fenced-code` 和 `math-block` 的 `quoteDepth` 表示源码范围跨越的已确认引用层数。逻辑正文读取只移除外层引用前缀。视口、选区、分页、字体与像素宽度由各自宿主管理。

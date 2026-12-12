@@ -26,6 +26,7 @@ function table_component_is_registered_once_for_all_table_node_kinds(): void {
   equal(model?.kind, "table");
   equal(model?.contentVersion, 1);
   equal(hasComponentCapability(definition, "preview"), true);
+  equal(hasComponentCapability(definition, "static"), true);
   equal(hasComponentCapability(definition, "pretext"), true);
   equal(hasComponentCapability(definition, "live-preview"), true);
   equal(hasComponentCapability(definition, "projection"), true);

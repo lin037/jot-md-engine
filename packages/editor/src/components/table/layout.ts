@@ -1,3 +1,5 @@
+import { adaptiveDemand, COMFORT_COLUMNS, reconcileAvailableWidth } from "./column-sizing.js";
+import { readWidthPreference, type TableWidthPreference, type TableWidthStorage } from "./width-preferences.js";
 import { VirtualAxis, type VirtualWindow } from "../../core/virtual/virtual-axis.js";
 import type { RenderNode, TextRange } from "@jot-md/editor-protocol";
 
@@ -44,6 +46,8 @@ export interface TableLayoutOptions {
     tableId: string,
     columnCount: number,
   ) => readonly TableColumnWidth[] | undefined;
+  /** Only completed user actions write to this optional, document-scoped store. */
+  readonly widthStorage?: TableWidthStorage;
   readonly resizableColumns?: boolean;
   readonly onColumnResize?: (event: TableColumnResizeEvent) => void;
   /** 用户或自动布局改变后通知宿主保存完整快照。 */
@@ -96,6 +100,9 @@ export interface TableLayoutEvidence {
   readonly nonEmptyCells?: readonly number[];
   /** Rust 根据完整表格摘要计算的无量纲列需求权重。 */
   readonly demandWeights?: readonly number[];
+  /** Bounded upper-middle mean across all rows, including a header floor. */
+  readonly typicalColumns?: readonly number[];
+  readonly wrapWeights?: readonly number[];
 }
 
 /** 从 table RenderNode 读取 Rust 的表级布局摘要。旧 projection 没有摘要时返回 undefined。 */
@@ -111,6 +118,8 @@ export function tableLayoutEvidenceFromNode(node: RenderNode): TableLayoutEviden
   const maxDisplayColumns = numbers("layoutMaxDisplayColumns");
   const maxUnbreakableColumns = numbers("layoutMaxUnbreakableColumns");
   const nonEmptyCells = numbers("layoutNonEmptyCells");
+  const wrapWeights = numbers("layoutWrapWeights");
+  const typicalColumns = numbers("layoutTypicalColumns");
   const demandWeights = numbers("layoutDemandWeights");
   if (
     numberValue?.type !== "number" &&
@@ -118,7 +127,7 @@ export function tableLayoutEvidenceFromNode(node: RenderNode): TableLayoutEviden
     maxDisplayColumns === undefined &&
     maxUnbreakableColumns === undefined &&
     nonEmptyCells === undefined &&
-    demandWeights === undefined
+    typicalColumns === undefined && demandWeights === undefined
   ) {
     return undefined;
   }
@@ -128,6 +137,8 @@ export function tableLayoutEvidenceFromNode(node: RenderNode): TableLayoutEviden
     ...(maxDisplayColumns === undefined ? {} : { maxDisplayColumns }),
     ...(maxUnbreakableColumns === undefined ? {} : { maxUnbreakableColumns }),
     ...(nonEmptyCells === undefined ? {} : { nonEmptyCells }),
+    ...(wrapWeights === undefined ? {} : { wrapWeights }),
+    ...(typicalColumns === undefined ? {} : { typicalColumns }),
     ...(demandWeights === undefined ? {} : { demandWeights }),
   };
 }
@@ -142,18 +153,16 @@ export function resolveTableColumnWidths(
   > = {},
   minimumWidths: readonly (number | undefined)[] = [],
   evidence?: TableLayoutEvidence,
+  saved?: TableWidthPreference,
 ): readonly number[] {
   const minimum = normalizePositive(options.minColumnWidth, DEFAULT_MIN_COLUMN_WIDTH);
   const maximum = Math.max(
     minimum,
-    normalizePositive(options.maxColumnWidth, DEFAULT_MAX_COLUMN_WIDTH),
+    normalizePositive(options.maxColumnWidth, options.mode === "adaptive" ? Infinity : DEFAULT_MAX_COLUMN_WIDTH),
   );
   const estimated = normalizePositive(options.estimatedColumnWidth, DEFAULT_ESTIMATED_COLUMN_WIDTH);
   const widths = preferredWidths.map((preferred, index) => clampTableWidth(
-    Math.max(
-      preferred ?? estimated,
-      evidencePreferredColumnWidth(index, evidence, estimated) ?? 0,
-    ),
+    preferredColumnWidth(index, preferred, estimated, evidence, options.mode === "adaptive"),
     minimum,
     maximum,
   ));
@@ -166,6 +175,13 @@ export function resolveTableColumnWidths(
       minimum,
       maximum,
     ));
+    const pinned = new Set<number>();
+    if (saved) {
+      for (const [index, width] of saved.widths) {
+        pinned.add(index);
+        widths[index] = clampTableWidth(scaledWidth(width, saved.basis, availableWidth), minimum, maximum);
+      }
+    }
     const targetWidth = mode === "adaptive"
       ? availableWidth
       : Math.max(widths.reduce((sum, width) => sum + width, 0), availableWidth * fillRatio);
@@ -174,12 +190,20 @@ export function resolveTableColumnWidths(
       lowerBounds,
       targetWidth,
       maximum,
-      new Set(),
-      evidence,
+      pinned,
+      mode === "adaptive" ? adaptiveDemand(evidence) : evidence,
       mode === "adaptive" || (mode === "content" && fillRatio > 0),
     );
+    // A print table must fit the sheet even when every column is pinned.
+    if (saved && pinned.size && mode === "adaptive") {
+      reconcileAvailableWidth(widths, widths.map(() => minimum), targetWidth, maximum, new Set(), undefined, true);
+    }
   }
   return widths;
+}
+
+function scaledWidth(width: number, basis: number, available: number) {
+  return basis > 0 && available > 0 ? width * available / basis : width;
 }
 
 const DEFAULT_MIN_COLUMN_WIDTH = 56;
@@ -195,6 +219,11 @@ const REFERENCE_DISPLAY_COLUMNS = 20;
  */
 export class TableLayoutController {
   readonly #tableId: string;
+  readonly #storage: TableWidthStorage | undefined;
+  #storageKey: string | undefined;
+  readonly #manual = new Map<number, number>();
+  #basis = 0;
+  #available = 0;
   readonly #axis: VirtualAxis;
   readonly #options: Required<Pick<
     TableLayoutOptions,
@@ -205,6 +234,7 @@ export class TableLayoutController {
   >;
   // 手动调过的列宽由宿主指定，后续自动测量只分配未固定的列。
   readonly #pinned = new Set<number>();
+  readonly #geometryListeners = new Set<() => void>();
   readonly #listeners = new Set<(snapshot: TableLayoutSnapshot) => void>();
   #schemaKey = "";
   #contextKey = "";
@@ -213,8 +243,10 @@ export class TableLayoutController {
 
   constructor(tableId: string, options: TableLayoutOptions = {}) {
     this.#tableId = tableId;
+    this.#storage = options.widthStorage;
+    this.#storageKey = tableId;
     const min = normalizePositive(options.minColumnWidth, DEFAULT_MIN_COLUMN_WIDTH);
-    const max = Math.max(min, normalizePositive(options.maxColumnWidth, DEFAULT_MAX_COLUMN_WIDTH));
+    const max = Math.max(min, normalizePositive(options.maxColumnWidth, options.mode === "adaptive" ? Infinity : DEFAULT_MAX_COLUMN_WIDTH));
     this.#options = {
       mode: options.mode ?? "content",
       autoWidth: options.autoWidth ?? "stable",
@@ -290,7 +322,7 @@ export class TableLayoutController {
   }
 
   isPinned(index: number): boolean {
-    return this.#pinned.has(index);
+    return this.#pinned.has(index) || this.#manual.has(index);
   }
 
   snapshot(): TableLayoutSnapshot {
@@ -302,9 +334,14 @@ export class TableLayoutController {
       fillRatio: this.#options.fillRatio,
       columnCount: this.count,
       widths,
-      pinnedColumns: [...this.#pinned].sort((left, right) => left - right),
+      pinnedColumns: [...new Set([...this.#pinned, ...this.#manual.keys()])].sort((left, right) => left - right),
       totalWidth: this.totalSize,
     };
+  }
+
+  onGeometryChange(listener: () => void): () => void {
+    this.#geometryListeners.add(listener);
+    return () => this.#geometryListeners.delete(listener);
   }
 
   subscribe(listener: (snapshot: TableLayoutSnapshot) => void): () => void {
@@ -312,9 +349,14 @@ export class TableLayoutController {
     return () => this.#listeners.delete(listener);
   }
 
+  setStorageKey(key: string | undefined): void {
+    this.#storageKey = key;
+  }
+
   /** 对齐语义列形状，同时保留稳定的用户列宽选择。 */
   configure(columnCount: number, schemaKey: string, contextKey = ""): void {
-    const schemaChanged = schemaKey !== this.#schemaKey;
+    const countChanged = this.count !== columnCount;
+    const schemaChanged = schemaKey !== this.#schemaKey || countChanged;
     const contextChanged = contextKey !== this.#contextKey;
     this.#schemaKey = schemaKey;
     this.#contextKey = contextKey;
@@ -323,9 +365,88 @@ export class TableLayoutController {
       this.#autoWidthsCommitted = false;
     }
     this.#axis.resize(columnCount);
-    if (schemaChanged) this.#applyConfiguredWidths(columnCount);
+    if (schemaChanged) {
+      if (countChanged) {
+        this.#manual.clear();
+        const saved = this.#storageKey
+          ? readWidthPreference(this.#storage, this.#storageKey, columnCount) : undefined;
+        this.#basis = saved?.basis ?? 0;
+        for (const [column, width] of saved?.widths ?? []) this.#manual.set(column, width);
+      }
+      this.#applyConfiguredWidths(columnCount);
+      for (const [column, width] of this.#manual) this.#axis.setSize(column, this.#clamp(width));
+    }
     if (contextChanged && !schemaChanged) this.invalidateAutoWidths();
     this.#applyMinimumWidths(false);
+  }
+
+  /** Move an interior divider atomically. An overflowing grid has no slack to borrow. */
+  resizeDivider(index: number, width: number): boolean {
+    this.#assertIndex(index);
+    if (!this.resizableColumns || !Number.isFinite(width)) return false;
+    const adaptive = this.mode === "adaptive" && this.#available > 0;
+    const paired = adaptive && this.totalSize <= this.#available + 1;
+    if (this.mode === "adaptive" && index + 1 >= this.count) return false;
+    const before = this.sizeAt(index);
+    let next = this.#clamp(Math.max(this.#options.minColumnWidth, width));
+    if (paired) {
+      const sum = before + this.sizeAt(index + 1);
+      next = Math.min(sum - this.#options.minColumnWidth, Math.max(sum - this.#options.maxColumnWidth, next));
+    } else if (adaptive) {
+      next = Math.max(next, this.#available - (this.totalSize - before));
+    }
+    if (Math.abs(next - before) < 0.5) return false;
+    const basis = paired ? this.#available : 0;
+    if (basis !== this.#basis) {
+      for (const column of this.#manual.keys()) this.#manual.set(column, this.sizeAt(column));
+      this.#basis = basis;
+    }
+    const update = (column: number, pixels: number) => {
+      this.#axis.setSize(column, pixels);
+      this.#manual.set(column, pixels);
+    };
+    if (paired) update(index + 1, this.sizeAt(index + 1) + before - next);
+    update(index, next);
+    this.#emit(index, next, "user");
+    return true;
+  }
+
+  /** Pointer cancellation must restore both geometry and the original pin set. */
+  captureDivider(index: number): () => void {
+    const basis = this.#basis;
+    const manual = new Map(this.#manual);
+    const left = this.sizeAt(index);
+    const right = index + 1 < this.count ? this.sizeAt(index + 1) : undefined;
+    return () => {
+      this.#basis = basis;
+      this.#manual.clear();
+      for (const [column, width] of manual) this.#manual.set(column, width);
+      this.#axis.setSize(index, left);
+      if (right !== undefined) this.#axis.setSize(index + 1, right);
+      this.#emit(index, left, "measurement");
+    };
+  }
+
+  commitWidths(): void {
+    if (!this.#storageKey) return;
+    try {
+      this.#storage?.save(this.#storageKey, this.#manual.size === 0 ? null : {
+        columns: this.count, basis: this.#basis, widths: [...this.#manual],
+      });
+    } catch {
+      // A blocked storage provider must not prevent resizing in memory.
+    }
+  }
+
+  resetUserWidths(): boolean {
+    const changed = this.#manual.size > 0 || this.#pinned.size > 0 || this.#autoWidthsCommitted;
+    this.#manual.clear();
+    this.#pinned.clear();
+    this.#applyConfiguredWidths(this.count);
+    this.invalidateAutoWidths();
+    this.commitWidths();
+    this.#emit(-1, 0, "measurement");
+    return changed;
   }
 
   /** 用户设置的宽度是显式选择，因此优先于后续自动测量。 */
@@ -334,6 +455,7 @@ export class TableLayoutController {
     if (!this.#options.resizableColumns) return false;
     const normalized = this.#clamp(width);
     const changed = this.#axis.setSize(index, normalized);
+    this.#manual.delete(index);
     this.#pinned.add(index);
     if (!changed) return false;
     this.#emit(index, normalized, "user");
@@ -342,7 +464,8 @@ export class TableLayoutController {
 
   clearUserWidth(index: number): boolean {
     this.#assertIndex(index);
-    if (!this.#pinned.delete(index)) return false;
+    const manual = this.#manual.delete(index);
+    if (!this.#pinned.delete(index) && !manual) return false;
     this.#autoWidthsSealed = false;
     this.#autoWidthsCommitted = false;
     this.#axis.resetSize(index, this.#options.estimatedColumnWidth);
@@ -356,7 +479,7 @@ export class TableLayoutController {
     this.#autoWidthsCommitted = false;
     let changed = false;
     for (let index = 0; index < this.count; index += 1) {
-      if (this.#pinned.has(index)) continue;
+      if (this.isPinned(index)) continue;
       changed = this.#axis.resetSize(index, this.#options.estimatedColumnWidth) || changed;
     }
     if (changed && emit) this.#emit(-1, 0, "measurement");
@@ -366,7 +489,7 @@ export class TableLayoutController {
   /** 按选定策略应用测得的内容宽度。 */
   measure(index: number, measuredWidth: number, fillWidth: number): boolean {
     this.#assertIndex(index);
-    if (this.#pinned.has(index)) return false;
+    if (this.isPinned(index)) return false;
     if (this.#options.mode === "fixed") return false;
     if (this.#options.autoWidth === "stable" && this.#autoWidthsSealed) return false;
     const measured = this.#clamp(measuredWidth);
@@ -400,17 +523,17 @@ export class TableLayoutController {
   ): boolean {
     if (!this.needsAutoWidthMeasurement) return false;
 
+    this.#available = availableWidth;
+    const pinned = new Set(this.#pinned);
     const widths = Array.from({ length: this.count }, (_, index) => {
+      const override = this.#manual.get(index);
+      if (override !== undefined) {
+        pinned.add(index);
+        return this.#clamp(scaledWidth(override, this.#basis, availableWidth));
+      }
       if (this.#pinned.has(index)) return this.sizeAt(index);
-      const preferred = preferredWidths[index];
-      const candidate = this.#clamp(Math.max(
-        preferred ?? this.sizeAt(index),
-        evidencePreferredColumnWidth(
-          index,
-          evidence,
-          this.#options.estimatedColumnWidth,
-        ) ?? 0,
-      ));
+      const candidate = this.#clamp(preferredColumnWidth(index, preferredWidths[index],
+        this.#options.estimatedColumnWidth, evidence, this.mode === "adaptive"));
       return this.#options.autoWidth === "stable" && this.#autoWidthsCommitted
         ? Math.max(candidate, this.sizeAt(index))
         : candidate;
@@ -430,16 +553,24 @@ export class TableLayoutController {
         widths.map(() => this.#options.minColumnWidth),
         targetWidth,
         this.#options.maxColumnWidth,
-        this.#pinned,
-        evidence,
+        pinned,
+        this.mode === "adaptive" ? adaptiveDemand(evidence) : evidence,
         this.#options.mode === "adaptive" ||
           (this.#options.mode === "content" && this.#options.fillRatio > 0),
       );
     }
 
+    // Narrow containers can force a manual share below its minimum. Redistribute
+    // that excess across the remaining manual columns without changing saved ratios.
+    if (this.mode === "adaptive" && this.#manual.size && availableWidth > 0) {
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      if ((total > availableWidth && this.#basis > 0) || total < availableWidth) {
+        reconcileAvailableWidth(widths, widths.map(() => this.#options.minColumnWidth),
+          availableWidth, this.#options.maxColumnWidth, this.#pinned, undefined, true);
+      }
+    }
     let changed = false;
     for (let index = 0; index < widths.length; index += 1) {
-      if (this.#pinned.has(index)) continue;
       changed = this.#axis.setSize(index, widths[index]!) || changed;
     }
     this.#autoWidthsCommitted = true;
@@ -510,6 +641,8 @@ export class TableLayoutController {
     if (column >= 0) {
       this.#options.onColumnResize?.({ tableId: this.#tableId, column, width, source });
     }
+    for (const listener of this.#geometryListeners) listener();
+    if (!this.#options.onLayoutChange && !this.#listeners.size) return;
     const snapshot = this.snapshot();
     this.#options.onLayoutChange?.(snapshot);
     for (const listener of this.#listeners) listener(snapshot);
@@ -550,6 +683,19 @@ function clampTableWidth(width: number, minimum: number, maximum: number): numbe
   return Math.min(maximum, Math.max(minimum, width));
 }
 
+function preferredColumnWidth(index: number, preferred: number | undefined, estimated: number,
+  evidence: TableLayoutEvidence | undefined, adaptive: boolean): number {
+  const typical = adaptive ? evidence?.typicalColumns?.[index] : undefined;
+  if (typical !== undefined) {
+    const logical = Math.min(typical, COMFORT_COLUMNS);
+    const intrinsic = logical * estimated / REFERENCE_DISPLAY_COLUMNS + 16;
+    // A rare long label entering the virtual window must not dominate the sample.
+    return typical < (evidence?.maxDisplayColumns?.[index] ?? 0)
+      ? intrinsic : Math.max(preferred ?? 0, intrinsic);
+  }
+  return Math.max(preferred ?? estimated, evidencePreferredColumnWidth(index, evidence, estimated) ?? 0);
+}
+
 /**
  * 把 Rust 的全表最大逻辑长度转换成一个稳定的像素下限。
  *
@@ -578,7 +724,7 @@ function evidencePreferredColumnWidth(
  * 超长可断文本不应按全文长度撑宽列；不可避免的长 token 也只需要参与“舒适
  * 宽度”估算，真正的渲染由 CSS `overflow-wrap:anywhere` 负责断行。
  */
-export function softWrapPreferredSample(value: string, maxColumns = 28): string {
+export function softWrapPreferredSample(value: string, maxColumns = COMFORT_COLUMNS): string {
   const collapsed = value.replace(/\s+/gu, " ").trim();
   if (collapsed.length === 0) return "";
   const tokens = collapsed
@@ -613,126 +759,4 @@ function displayColumns(value: string): number {
     columns += point >= 0x1100 ? 2 : 1;
   }
   return columns;
-}
-
-function reconcileAvailableWidth(
-  widths: number[],
-  lowerBounds: readonly number[],
-  availableWidth: number,
-  maximum: number,
-  pinned: ReadonlySet<number>,
-  evidence: TableLayoutEvidence | undefined,
-  fallbackToWidthWeights: boolean,
-): void {
-  if (!Number.isFinite(availableWidth) || availableWidth <= 0) return;
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  if (total < availableWidth) {
-    distributeSlack(
-      widths,
-      availableWidth - total,
-      maximum,
-      pinned,
-      evidence,
-      fallbackToWidthWeights,
-    );
-    return;
-  }
-
-  let deficit = total - availableWidth;
-  while (deficit > 0.5) {
-    const candidates = widths
-      .map((width, index) => ({
-        index,
-        capacity: width - (lowerBounds[index] ?? 0),
-      }))
-      .filter(({ index, capacity }) => !pinned.has(index) && capacity > 0.5);
-    if (candidates.length === 0) return;
-    const capacity = candidates.reduce((sum, candidate) => sum + candidate.capacity, 0);
-    if (capacity <= 0) return;
-    let reduced = 0;
-    for (const candidate of candidates) {
-      const delta = Math.min(
-        candidate.capacity,
-        deficit * candidate.capacity / capacity,
-      );
-      widths[candidate.index] = Math.max(
-        lowerBounds[candidate.index] ?? 0,
-        widths[candidate.index]! - delta,
-      );
-      reduced += delta;
-    }
-    if (reduced <= 0.5) return;
-    deficit -= reduced;
-  }
-}
-
-function distributeSlack(
-  widths: number[],
-  remaining: number,
-  maximum: number,
-  pinned: ReadonlySet<number>,
-  evidence: TableLayoutEvidence | undefined,
-  fallbackToWidthWeights: boolean,
-): void {
-  if (!Number.isFinite(remaining) || remaining <= 0) return;
-
-  const active = () => widths
-    .map((width, index) => ({ index, width }))
-    .filter(({ index, width }) => !pinned.has(index) && width < maximum - 0.5);
-
-  while (remaining > 0.5) {
-    const candidates = active();
-    if (candidates.length === 0) return;
-    const demandWeights = candidates.map((candidate) => ({
-      ...candidate,
-      weight: tableColumnDemandWeight(candidate.index, evidence),
-    }));
-    const demandWeight = demandWeights.reduce((sum, candidate) => sum + candidate.weight, 0);
-    const weight = demandWeight > 0
-      ? demandWeight
-      : fallbackToWidthWeights
-        ? candidates.reduce((sum, candidate) => sum + candidate.width, 0)
-        : 0;
-    if (weight <= 0) return;
-    let distributed = 0;
-    for (const candidate of demandWeights) {
-      const candidateWeight = demandWeight > 0
-        ? candidate.weight
-        : candidate.width;
-      const share = remaining * candidateWeight / weight;
-      const delta = Math.min(share, maximum - candidate.width);
-      widths[candidate.index] = candidate.width + delta;
-      distributed += delta;
-    }
-    if (distributed <= 0.5) return;
-    remaining -= distributed;
-  }
-}
-
-/**
- * 将 Rust 的逻辑布局摘要转换为剩余空间权重。
- *
- * max-average 是“少数长 cell 造成的换行压力”，average 则避免所有内容都较长时
- * 完全没有弹性。这个权重不代表 CSS 像素比例，只用于决定哪一列先获得额外空间。
- */
-function tableColumnDemandWeight(
-  index: number,
-  evidence: TableLayoutEvidence | undefined,
-): number {
-  if (evidence === undefined) return 0;
-  const total = evidence.totalDisplayColumns?.[index] ?? 0;
-  const demand = evidence.demandWeights?.[index];
-  if (demand !== undefined) {
-    return Number.isFinite(demand) && demand > 0 ? demand : 0;
-  }
-  const maximum = Math.max(
-    evidence.maxDisplayColumns?.[index] ?? 0,
-    evidence.maxUnbreakableColumns?.[index] ?? 0,
-  );
-  const count = evidence.nonEmptyCells?.[index] ?? evidence.rowCount ?? 0;
-  if (count <= 0 || (total <= 0 && maximum <= 0)) return 0;
-  const average = total / count;
-  const outlierPressure = Math.max(0, maximum - Math.max(average, 4));
-  const densityPressure = Math.max(0, average - 4);
-  return outlierPressure * 2 + densityPressure;
 }

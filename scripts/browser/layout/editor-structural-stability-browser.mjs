@@ -11,7 +11,7 @@ const port=Number(process.env.JOT_STRUCTURAL_PORT??4311),debugPort=Number(proces
 const profile=mkdtempSync(resolve(tmpdir(),'jot-structural-browser-'));
 let server,chrome,c;
 const errors=[];
-try {
+structuralChecks: try {
   server=spawn(resolve('node_modules/.bin/vite'),['--config','apps/demo/vite.config.mjs','--port',String(port),'--strictPort'],{stdio:'ignore'});
   await waitForHttp(`http://127.0.0.1:${port}/`,15000);
   const fixture=`http://127.0.0.1:${port}/@fs${process.cwd()}/scripts/browser/support/editor-browser-fixture.html`;
@@ -69,6 +69,131 @@ try {
       return{before,pending,after:await snapshot()};
     } finally {await c.evaluate('releaseWorker()')}
   };
+  {
+    const blocks = [
+      ['image', '![sample](/pretext-layout.svg)', 'img[alt=sample]'],
+      ['block math', '$$\nx^2\n$$', '.jot-live-preview-widget--math-block'],
+      ['diagram', '``` diagram-test\nA --> B\n```', '.jot-plugin-block'],
+      ['table', '| A | B |\n| --- | --- |\n| one | two |', '.jot-table-grid-body'],
+    ];
+    const positions = [
+      ['end of preceding line', 'above\n', 5],
+      ['empty preceding line', 'lead\n\n', 5],
+      ['middle of preceding line', 'above\n', 2],
+      ['separated by a blank line', 'above\n\n', 5],
+    ];
+    const cases = [];
+    for (const [kind, markup, selector] of blocks) {
+      for (const [position, prefix, head] of positions) {
+        const label = `${kind}, ${position}`;
+        const source = prefix + markup + '\n\nTail';
+        await load(source, head);
+        await wait(`!!view.contentDOM.querySelector(${JSON.stringify(selector)})`);
+        if (kind === 'image') await wait('view.contentDOM.querySelector("img[alt=sample]").naturalWidth > 0');
+        if (kind === 'diagram') {
+          await c.evaluate('finishDiagram()');
+          await wait('!!view.contentDOM.querySelector(".jot-plugin-block[data-jot-plugin-state=ready]")');
+        }
+        const {before, pending, after} = await capture(() => c.command('Input.insertText', {text:'X'}));
+        const edited = source.slice(0, head) + 'X' + source.slice(head);
+        const opening = markup.split('\n')[0];
+        const rawOpening = (stage, from) => stage.rows.some(row =>
+          row.from === from && row.height > 0 && row.visible.trim() === opening);
+        assert.equal(before.head, head, label);
+        assert.equal(pending.head, head + 1, label);
+        assert.equal(pending.confirmed, source, label);
+        assert.equal(pending.value, edited, label);
+        assert.equal(after.value, edited, label);
+        assert.equal(rawOpening(before, prefix.length), false, label);
+        cases.push({
+          kind,
+          position,
+          exposedBeforeConfirmation: rawOpening(pending, prefix.length + 1),
+          exposedAfterConfirmation: rawOpening(after, prefix.length + 1),
+        });
+      }
+    }
+    assert.deepEqual(cases.filter(item => item.exposedBeforeConfirmation || item.exposedAfterConfirmation), [],
+      'Editing an independent preceding line must keep the next block rendered');
+
+    const source = 'above\n$$\nx^2\n$$';
+    await load(source, 5);
+    await wait('!!view.contentDOM.querySelector(".jot-live-preview-widget--math-block")');
+    const joined = await capture(() => key('Delete'));
+    assert.equal(joined.pending.value, 'above$$\nx^2\n$$');
+    assert.equal(joined.after.value, joined.pending.value);
+    assert(joined.pending.rows.some(row => row.visible === 'above$$'),
+      'Deleting the separating LF immediately invalidates the old math widget');
+    assert.equal(await c.evaluate('!!view.contentDOM.querySelector(".jot-live-preview-widget--math-block")'), false);
+
+    if (process.env.JOT_PRECEDING_LINE_REPRO === '1') {
+      console.log(JSON.stringify(cases, null, 2));
+      break structuralChecks;
+    }
+  }
+  {
+    const boundaryCases = [
+      ['image', '![boundary](/pretext-layout.svg)', 'img[alt=boundary]'],
+      ['inline formula', '$x^2$', '.jot-live-preview-widget--inline-math'],
+      ['block formula', '$$\nx^2\n$$', '.jot-live-preview-widget--math-block'],
+      ['diagram', '``` diagram-test\nA --> B\n```', '.jot-plugin-block'],
+      ['table', '| A | B |\n| --- | --- |\n| one | two |', '.jot-table-grid-body'],
+      ['heading', '## Boundary', '.jot-live-preview-native-block--heading'],
+      ['quote', '> Boundary', '.jot-live-preview-native-block--block-quote'],
+      ['code', '``` text\nboundary\n```', '.jot-code-line'],
+      ['task', '- [x] Boundary', 'input[type=checkbox]'],
+      ['emphasis', '**Boundary**', '.jot-live-preview-strong'],
+      ['rule', '---', 'hr'],
+    ];
+    const results = [];
+    for (const [kind, markup, selector] of boundaryCases) {
+      for (const side of ['above', 'below']) {
+        const source = 'Lead\n\n' + markup + '\n\nTail';
+        const head = side === 'above' ? 'Lead\n'.length : source.lastIndexOf('\n\n') + 1;
+        const query = `view.contentDOM.querySelector(${JSON.stringify(selector)})`;
+        await load(source, head);
+        await wait(`!!${query}`, 5000);
+        if (kind === 'diagram') {
+          await c.evaluate('finishDiagram()');
+          await wait(`(${query})?.dataset.jotPluginState==='ready'`);
+        }
+        await c.evaluate(`window.boundaryElement=${query}; holdWorker=true`);
+        let pending;
+        try {
+          await c.command('Input.insertText', { text: 'X' });
+          await wait('editor.value!==editor.confirmedValue', 5000);
+          await frame();
+          pending = await c.evaluate(`({ rendered:!!${query}, reused:boundaryElement===${query} })`);
+        } finally {
+          await c.evaluate('releaseWorker()');
+        }
+        await wait("editor.value===editor.confirmedValue && editor.session.adapter.analysis?.state==='complete'");
+        await c.evaluate('editor.livePreview.settled()');
+        await frame();
+        const after = await c.evaluate(`({ rendered:!!${query}, reused:boundaryElement===${query} })`);
+        assert.equal(await c.evaluate('editor.value'), source.slice(0, head) + 'X' + source.slice(head));
+        results.push({ kind, side, pending, after });
+      }
+    }
+    if (process.env.JOT_ADJACENT_LINE_AUDIT === '1') console.log(JSON.stringify(results, null, 2));
+    assert.deepEqual(results.filter(item => !item.pending.reused || !item.after.reused), [],
+      'Editing either adjacent line must preserve the unaffected semantic DOM');
+    const eofSource = 'Lead\n\n$$\nx^2\n$$';
+    const mathWidget = 'view.contentDOM.querySelector(".jot-live-preview-widget--math-block")';
+    await load(eofSource, 0);
+    await wait(`!!${mathWidget}`);
+    await c.evaluate('holdWorker=true');
+    try {
+      await c.evaluate(`view.dispatch({ changes: { from: ${eofSource.length}, insert: 'suffix' }, userEvent: 'input.api' })`);
+      await wait('editor.value!==editor.confirmedValue', 5000);
+      await frame();
+      assert.equal(await c.evaluate(`!!${mathWidget}`), false,
+        'Appending to the closing line at EOF must invalidate the old widget before confirmation');
+    } finally {
+      await c.evaluate('releaseWorker()');
+    }
+    if (process.env.JOT_ADJACENT_LINE_AUDIT === '1') break structuralChecks;
+  }
   const close=(a,b,label)=>assert(Math.abs(a-b)<=1,`${label}: ${a} vs ${b}`);
   const compareCaret=(pending,after)=>{
     assert.equal(pending.head,after.head,'confirmation must preserve the source selection');
