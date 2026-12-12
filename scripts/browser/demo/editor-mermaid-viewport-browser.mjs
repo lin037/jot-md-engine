@@ -333,14 +333,20 @@ try {
   })()`);
   await drag([780, 765, 750, 740]);
   assert.deepEqual(await client.evaluate('diagramChanges'), {stages:0, commits:0, loading:0});
-  await drag([300]);
+  // The same labels can fit two columns in 300px with Linux fallback fonts.
+  // Size the pane from the unscaled nodes so it fits one column on either host.
+  const nodeWidths = await client.evaluate(`[...document.querySelectorAll('.jot-mermaid g.node')].map(node => node.getBBox().width)`);
+  const narrowWidth = Math.round(Math.max(...nodeWidths) * 1.6);
+  assert(narrowWidth > 0 && narrowWidth < 2 * Math.min(...nodeWidths), 'two nodes cannot fit side by side');
+  await drag([narrowWidth]);
   await waitForEvaluation(client, 'diagramChanges.commits === 1', 15_000);
   const narrow = await positions();
   assert(narrow.every((p, i) => i === 0 || p.y > narrow[i - 1].y), `the narrow pane keeps a single column: ${JSON.stringify({ narrow, size: await geometry() })}`);
   const narrowSize = await geometry();
+  assert.equal(narrowSize.viewport, narrowWidth);
   assert(Math.abs(narrowSize.natural - narrowSize.rendered) < 1 && narrowSize.overflowX <= 1);
   assert(Math.abs(narrowSize.labelPx - chainSize.labelPx) < .1, 'changing column count preserves the effective label font size');
-  await drag([290, 280, 270, 740]);
+  await drag([narrowWidth - 10, narrowWidth - 20, narrowWidth - 30, 740]);
   await waitForEvaluation(client, 'diagramChanges.commits === 2', 15_000);
   assert.deepEqual(await positions(), chainLayout);
   const changes = await client.evaluate('diagramChanges');
