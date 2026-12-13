@@ -172,6 +172,8 @@ export class CodeMirrorSource {
   #compositionId: string | undefined;
   #compositionActive = false;
   #compositionCommitPending = false;
+  #compositionAnchor: { node: Node; range: Range } | undefined;
+  #compositionRecovery: ReturnType<typeof setTimeout> | undefined;
   #compositionCommitTimer: ReturnType<typeof setTimeout> | undefined;
   #quoteRequest: { key: string; done: Promise<void> } | undefined;
   #pendingBase: string;
@@ -254,6 +256,23 @@ export class CodeMirrorSource {
           });
           return true;
         },
+        compositionupdate: () => {
+          this.#cancelCompositionRecovery();
+          return false;
+        },
+        input: (event, view) => {
+          if (this.#compositionActive && (event as InputEvent).isComposing) {
+            const selection = view.dom.ownerDocument.getSelection();
+            const node = selection?.focusNode;
+            if (selection && node?.nodeType === Node.TEXT_NODE && view.contentDOM.contains(node)) {
+              const range = view.dom.ownerDocument.createRange();
+              range.setStart(node, selection.focusOffset);
+              range.collapse(true);
+              this.#compositionAnchor = { node, range };
+            }
+          }
+          return false;
+        },
         compositionstart: () => {
           this.#beginComposition();
           return false;
@@ -265,6 +284,9 @@ export class CodeMirrorSource {
         },
       }),
       EditorView.updateListener.of(update => {
+        if (this.#compositionAnchor && (update.selectionSet || update.docChanged)) {
+          this.#checkCompositionAnchor();
+        }
         this.#imageInput?.update(update);
         this.#accept(update);
         if (update.selectionSet) this.#loadSelectedQuoteRow(update.view);
@@ -650,6 +672,7 @@ export class CodeMirrorSource {
     if (this.#compositionCommitTimer !== undefined) {
       clearTimeout(this.#compositionCommitTimer);
     }
+    this.#cancelCompositionRecovery();
     this.#imageInput?.cancel();
     this.#unsubscribe();
     this.#unsubscribeCommands();
@@ -723,7 +746,29 @@ export class CodeMirrorSource {
     }
   }
 
+  #cancelCompositionRecovery(): void {
+    this.#compositionAnchor = undefined;
+    clearTimeout(this.#compositionRecovery);
+    this.#compositionRecovery = undefined;
+  }
+
+  #checkCompositionAnchor(): void {
+    // A live Range moves to the parent on removal, even if a viewport
+    // redraw reinserts the same Text node. isConnected misses that case.
+    const anchor = this.#compositionAnchor;
+    if (!anchor || anchor.range.startContainer === anchor.node) return;
+    this.#compositionAnchor = undefined;
+    // Let a native end or a new candidate win. All observers, including CM,
+    // must leave composition together. Never insert the candidate again.
+    this.#compositionRecovery = setTimeout(() => {
+      this.#compositionRecovery = undefined;
+      if (this.#disposed || !this.#compositionActive) return;
+      this.view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    }, 0);
+  }
+
   #beginComposition(): void {
+    this.#cancelCompositionRecovery();
     if (this.#compositionCommitTimer !== undefined) {
       clearTimeout(this.#compositionCommitTimer);
       this.#compositionCommitTimer = undefined;
@@ -734,6 +779,7 @@ export class CodeMirrorSource {
   }
 
   #finishComposition(): void {
+    this.#cancelCompositionRecovery();
     this.#compositionActive = false;
     this.#compositionCommitPending = true;
     if (this.#compositionCommitTimer !== undefined) {
