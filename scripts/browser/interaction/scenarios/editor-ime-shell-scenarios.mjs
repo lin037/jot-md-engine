@@ -81,4 +81,61 @@ export async function runImeShellScenarios({c,load,settle,confirmed,screenshot,r
   assert.equal(cancelled.revision,before.revision,'cancellation creates no semantic revision');
   assert(!cancelled.lines.some(line=>/^\s*-\s/u.test(line.text)),'cancelled candidate keeps the raw prefix hidden');
   results.push({case:'ime-shell-cancellation',before,cancelled});
+  await checkInterruptedComposition({c,load,settle,confirmed,results});
+}
+
+// Moving a long selection away from a live candidate may detach its DOM in
+// Chromium. Do not intercept or fabricate composition events in this scenario.
+export async function checkInterruptedComposition({c, load, settle, confirmed, results}) {
+  const mod = await c.evaluate('/Mac|iPhone|iPad/.test(navigator.platform)') ? 4 : 2;
+  const source = '> **intro**\n\n' + Array.from({length: 1082}, (_, i) =>
+    '## Title ' + i + '\n\n**bold** ' + 'body '.repeat(15) + '\n\n').join('');
+  for (const action of ['blur', 'clipboard', 'replace', 'cancel']) {
+    await load(source);
+    await c.evaluate('editor.input.setSelection(2); editor.focus(); view.scrollDOM.scrollTop = 0');
+    await settle();
+    await c.command('Input.imeSetComposition', {text: 'n', selectionStart: 1, selectionEnd: 1});
+    await c.evaluate('view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight * 0.78');
+    await settle();
+    assert.equal(await c.evaluate('editor.confirmedValue'), source, 'scroll must not commit a candidate');
+    if (action === 'cancel') {
+      await c.command('Input.imeSetComposition', {text:'', selectionStart:0, selectionEnd:0});
+      await confirmed();
+      assert.equal(await c.evaluate('editor.value'), source, 'scrolling must keep cancellation possible');
+      assert.equal(await c.evaluate('view.compositionStarted'), false);
+      results.push({case:'ime-scroll-cancel'});
+      continue;
+    }
+    for (const type of ['keyDown', 'keyUp']) {
+      await c.command('Input.dispatchKeyEvent', {type, key:'a', code:'KeyA', modifiers:mod, windowsVirtualKeyCode:65});
+    }
+    await settle();
+    assert(await c.evaluate('view.state.selection.main.to - view.state.selection.main.from === editor.value.length'));
+    if (action === 'replace') {
+      await c.command('Input.insertText', {text:'replacement'});
+    } else if (action === 'blur') {
+      await c.evaluate('view.contentDOM.blur()');
+    } else {
+      await c.evaluate(`(() => {
+        const data = new DataTransfer();
+        data.setData('text/plain', editor.value);
+        for (const type of ['cut', 'paste']) {
+          view.contentDOM.dispatchEvent(new ClipboardEvent(type, {clipboardData:data, bubbles:true, cancelable:true}));
+        }
+      })()`);
+    }
+    await c.evaluate('new Promise(resolve => setTimeout(resolve, 750))');
+    assert.equal(await c.evaluate('view.compositionStarted'), false, action + ': composition remained active');
+    await confirmed();
+    if (action === 'replace') {
+      assert.equal(await c.evaluate('editor.confirmedValue'), 'replacement');
+      results.push({case:'ime-interrupted-replace'});
+      continue;
+    }
+    assert.equal(await c.evaluate('editor.confirmedValue'), source.slice(0, 2) + 'n' + source.slice(2));
+    await c.evaluate('view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight * 0.6');
+    await settle();
+    assert(await c.evaluate("!!view.contentDOM.querySelector('.jot-live-preview-heading')"), action + ': lost live preview');
+    results.push({case:'ime-interrupted-' + action});
+  }
 }

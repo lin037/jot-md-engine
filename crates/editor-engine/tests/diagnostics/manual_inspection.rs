@@ -44,8 +44,10 @@ fn print_full_syntax_and_change_trace() {
     );
     print_tree(&before_tree, &before_text);
 
-    let edit_range = find_utf16_range(&source, &search);
-    let changed_source = source.replacen(&search, &replacement, 1);
+    // Transaction offsets count UTF-16 units after the buffer normalizes CRLF.
+    let normalized = before_text.snapshot();
+    let edit_range = find_utf16_range(&normalized, &search);
+    let changed_source = normalized.replacen(&search, &replacement, 1);
     let changed_text = TextBuffer::from_source(&changed_source);
     let expected_started = Instant::now();
     let expected = parse(&changed_text, &profile).expect("changed fixture must fully parse");
